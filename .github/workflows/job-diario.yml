@@ -26,7 +26,7 @@ jobs:
   recalculo-vencimentos:
     name: recalculo-vencimentos
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Executar recálculo diário de vencimentos
         env:
