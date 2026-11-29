@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ErrorState } from './components/ErrorState'
 import { LoadingState } from './components/LoadingState'
-import { LoginPanel, type SessaoAutenticada } from './components/LoginPanel'
+import { LoginPanel } from './components/LoginPanel'
 import { TrabalhadoresPanel } from './components/TrabalhadoresPanel'
 import { AprovacoesPanel } from './components/AprovacoesPanel'
 
@@ -62,22 +62,25 @@ function HealthBlock() {
 }
 
 export default function App() {
-  const [sessao, setSessao] = useState<SessaoAutenticada | null>(null)
-
   return (
     <main>
       <h1>Habilita</h1>
       <HealthBlock />
-      <LoginPanel onSessionChange={setSessao} />
-      {sessao && sessao.papel !== 'porteiro' && (
-        <TrabalhadoresPanel key={sessao.usuario.uid} sessao={sessao} />
-      )}
-      {sessao && (sessao.papel === 'admin_contratante' || sessao.papel === 'analista_sst') && (
-        <AprovacoesPanel key={sessao.usuario.uid} sessao={sessao} />
-      )}
-      {sessao && sessao.papel === 'porteiro' && (
-        <p role="status">A jornada de trabalhadores não está disponível para o perfil porteiro.</p>
-      )}
+      <LoginPanel>
+        {(sessao) => (
+          <>
+            {sessao.papel !== 'porteiro' && <TrabalhadoresPanel sessao={sessao} />}
+            {(sessao.papel === 'admin_contratante' || sessao.papel === 'analista_sst') && (
+              <AprovacoesPanel sessao={sessao} />
+            )}
+            {sessao.papel === 'porteiro' && (
+              <p role="status">
+                A jornada de trabalhadores não está disponível para o perfil porteiro.
+              </p>
+            )}
+          </>
+        )}
+      </LoginPanel>
     </main>
   )
 }

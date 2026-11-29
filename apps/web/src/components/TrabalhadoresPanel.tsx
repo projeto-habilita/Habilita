@@ -47,7 +47,8 @@ function ePaginaTrabalhadores(valor: unknown): valor is PaginaTrabalhadores {
 }
 
 function mensagemErro(status: number): string {
-  if (status === 401) return 'Sua sessão expirou. Saia e entre novamente.'
+  if (status === 401)
+    return 'A API não aceitou a sessão (HTTP 401). Se persistir após entrar novamente, contate o suporte.'
   if (status === 403) return 'Seu perfil não tem permissão para listar trabalhadores.'
   if (status === 503) return 'A API está temporariamente indisponível. Tente novamente.'
   return `Não foi possível listar os trabalhadores (HTTP ${status}).`
@@ -79,6 +80,7 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
 
         const response = await fetch(url, {
           headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
           signal: controller.signal,
         })
         if (!response.ok) {

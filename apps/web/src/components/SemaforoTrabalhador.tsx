@@ -69,13 +69,17 @@ export function SemaforoTrabalhador({
         const caminho = `/trabalhadores/${encodeURIComponent(trabalhadorId)}`
         const resposta = await fetch(base ? `${base}${caminho}` : `/api${caminho}`, {
           headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
           signal: controller.signal,
         })
         if (controller.signal.aborted) return
         if (!resposta.ok) {
           setEstado({
             kind: 'error',
-            message: `Não foi possível consultar o semáforo (HTTP ${resposta.status}).`,
+            message:
+              resposta.status === 401
+                ? 'A API não aceitou a sessão (HTTP 401).'
+                : `Não foi possível consultar o semáforo (HTTP ${resposta.status}).`,
           })
           return
         }

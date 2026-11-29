@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { getIdToken } from 'firebase/auth'
 import type { SessaoAutenticada } from './LoginPanel'
 import { ErrorState } from './ErrorState'
@@ -49,7 +49,8 @@ function urlApi(caminho: string): string {
 }
 
 function mensagemErro(status: number): string {
-  if (status === 401) return 'Sua sessão não foi aceita pela API. Entre novamente.'
+  if (status === 401)
+    return 'A API não aceitou a sessão (HTTP 401). Se persistir após entrar novamente, contate o suporte.'
   if (status === 403) return 'Seu perfil não pode revisar documentos.'
   if (status === 404) return 'O documento não foi encontrado ou está fora do seu acesso.'
   if (status === 409) return 'Este documento já foi revisado. Atualize a fila.'
@@ -68,7 +69,10 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
   const [erroAcao, setErroAcao] = useState('')
   const [sucesso, setSucesso] = useState('')
   const [urlVisualizacao, setUrlVisualizacao] = useState('')
+  const acaoPendente = useRef<AbortController | null>(null)
   const cursor = cursores[indice] ?? null
+
+  useEffect(() => () => acaoPendente.current?.abort(), [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -81,6 +85,7 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
         if (cursor) params.set('cursor', cursor)
         const resposta = await fetch(urlApi(`/documentos?${params.toString()}`), {
           headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
           signal: controller.signal,
         })
         if (controller.signal.aborted) return
@@ -119,10 +124,16 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
     setUrlVisualizacao('')
   }
 
-  async function requisitar(caminho: string, corpo?: { motivo: string }): Promise<Response> {
+  async function requisitar(
+    caminho: string,
+    signal: AbortSignal,
+    corpo?: { motivo: string },
+  ): Promise<Response> {
     const token = await getIdToken(sessao.usuario)
+    signal.throwIfAborted()
     return fetch(urlApi(caminho), {
       method: 'POST',
+      signal,
       headers: {
         Authorization: `Bearer ${token}`,
         ...(corpo ? { 'Content-Type': 'application/json' } : {}),
@@ -139,13 +150,17 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
       return
     }
     setOcupado(true)
+    const controller = new AbortController()
+    acaoPendente.current = controller
     setErroAcao('')
     setSucesso('')
     try {
       const resposta = await requisitar(
         `/documentos/${encodeURIComponent(selecionado)}/${acao}`,
+        controller.signal,
         acao === 'rejeicao' ? { motivo: justificativa } : undefined,
       )
+      if (controller.signal.aborted) return
       if (!resposta.ok) {
         setErroAcao(mensagemErro(resposta.status))
         return
@@ -158,26 +173,34 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
       setIndice(0)
       setAtualizacoes((numero) => numero + 1)
     } catch {
-      setErroAcao('Falha de conexão. Confira se a operação foi registrada antes de repetir.')
+      if (!controller.signal.aborted) {
+        setErroAcao('Falha de conexão. Confira se a operação foi registrada antes de repetir.')
+      }
     } finally {
-      setOcupado(false)
+      acaoPendente.current = null
+      if (!controller.signal.aborted) setOcupado(false)
     }
   }
 
   async function obterVisualizacao() {
     if (!selecionado || ocupado) return
     setOcupado(true)
+    const controller = new AbortController()
+    acaoPendente.current = controller
     setErroAcao('')
     setUrlVisualizacao('')
     try {
       const resposta = await requisitar(
         `/documentos/${encodeURIComponent(selecionado)}/url-download`,
+        controller.signal,
       )
+      if (controller.signal.aborted) return
       if (!resposta.ok) {
         setErroAcao(mensagemErro(resposta.status))
         return
       }
       const dados: unknown = await resposta.json()
+      if (controller.signal.aborted) return
       if (
         !dados ||
         typeof dados !== 'object' ||
@@ -194,9 +217,12 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
       }
       setUrlVisualizacao(link.href)
     } catch {
-      setErroAcao('Não foi possível obter o link temporário do documento.')
+      if (!controller.signal.aborted) {
+        setErroAcao('Não foi possível obter o link temporário do documento.')
+      }
     } finally {
-      setOcupado(false)
+      acaoPendente.current = null
+      if (!controller.signal.aborted) setOcupado(false)
     }
   }
 
