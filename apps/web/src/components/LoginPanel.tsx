@@ -8,10 +8,9 @@ import {
   type User,
 } from 'firebase/auth'
 import { auth } from '../lib/firebase'
+import { papelValido, type Papel } from '../lib/permissoes'
 import { FormField } from './FormField'
 import './LoginPanel.css'
-
-export type Papel = 'admin_contratante' | 'analista_sst' | 'terceirizada' | 'porteiro'
 
 export type SessaoAutenticada = {
   usuario: User
@@ -23,15 +22,6 @@ export type SessaoAutenticada = {
 
 type LoginPanelProps = {
   children: (sessao: SessaoAutenticada) => ReactNode
-}
-
-function papelValido(papel: unknown): papel is Papel {
-  return (
-    papel === 'admin_contratante' ||
-    papel === 'analista_sst' ||
-    papel === 'terceirizada' ||
-    papel === 'porteiro'
-  )
 }
 
 async function obterSessao(usuario: User): Promise<SessaoAutenticada> {
