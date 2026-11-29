@@ -1,8 +1,10 @@
 """Testes para o job diário de recálculo, logs JSON e ajustes (#56, #57, #66, #112 a #114).
 
 Cobre:
-- BE-04 (#56): POST /internal/jobs/recalculo-vencimentos exige Bearer <JOB_TOKEN> (401 sem token).
-- BE-17 (#66): Idempotência do job diário (rodar 2x na mesma dataReferencia não duplica alertas).
+- H15.CA1 / BE-17 (#66): Idempotência do job diário (mesma data e dias seguidos <= 30d).
+- H15.CA2 / H15.CA3: Bordas de validade D+31 (VALIDO), D+30/D+29/D (A_VENCER) e D-1 (VENCIDO).
+- H15.CA5 / BE-04 (#56): POST /internal/jobs/recalculo-vencimentos exige Bearer <JOB_TOKEN>.
+- SG-05: Settings em APP_ENV=prod exige JOB_TOKEN real (recusa vazio, curto ou demo).
 - BE-07 (#57): Logs estruturados em JSON com requestId, rota, status, latenciaMs e tenantId.
 - Issue #112: Falha de armazenamento no upload propaga 503 e não persiste documento órfão.
 - Issue #113: Aprovação/rejeição usa WriteBatch e impede revisão duplicada.
@@ -11,6 +13,7 @@ Cobre:
 
 from __future__ import annotations
 
+import datetime
 import json
 import logging
 from typing import Literal
@@ -18,24 +21,27 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr, ValidationError
 
 from habilita.armazenamento.porta import ArmazenamentoDocumentos, ArmazenamentoError
 from habilita.comum.auth import extrair_usuario
 from habilita.comum.erros import AppException
+from habilita.config import Settings
+from habilita.jobs.rotas import _BANCO_ALERTAS, _calcular_situacao_e_marco
 from habilita.trabalhadores.repositorio import _BANCO_DOCUMENTOS, TrabalhadoresRepositorio
 from habilita.trabalhadores.schemas import ArquivoMetadados
 
-from .conftest import TNT_ALFA, TRB_ALFA_1
+from .conftest import DOC_ALFA_1_ASO, TNT_ALFA, TRB_ALFA_1
 
 
 # -----------------------------------------------------------------------------
-# BE-04 (#56) e BE-17 (#66) - Job diário de recálculo de vencimentos
+# H15.CA5 / BE-04 (#56) e SG-05 - Autenticação e validação de JOB_TOKEN
 # -----------------------------------------------------------------------------
-def test_h15_ca1_job_recalculo_sem_token_ou_token_invalido_retorna_401(
+def test_h15_ca5_job_recalculo_sem_token_ou_token_invalido_retorna_401(
     client: TestClient,
     headers_admin_alfa: dict[str, str],
 ) -> None:
-    """Rota interna rejeita requisições sem token, com token errado ou de usuário."""
+    """H15.CA5: Rota interna rejeita requisições sem token, com token errado ou de usuário."""
     resp_sem = client.post("/internal/jobs/recalculo-vencimentos")
     assert resp_sem.status_code == 401
     assert "application/problem+json" in resp_sem.headers.get("content-type", "")
@@ -53,18 +59,39 @@ def test_h15_ca1_job_recalculo_sem_token_ou_token_invalido_retorna_401(
     assert resp_usr.status_code == 401
 
 
-def test_h15_ca3_job_recalculo_idempotente_nao_duplica_alertas(
+def test_sg05_settings_em_prod_rejeita_job_token_vazio_curto_ou_demo() -> None:
+    """SG-05: Em APP_ENV=prod, JOB_TOKEN não pode ser vazio, menor que 16 chars ou o valor demo."""
+    kwargs_base = {
+        "app_env": "prod",
+        "cors_origins": ["https://habilita.web.app"],
+        "cpf_hmac_key": "chave-secreta-producao-longa",
+        "supabase_service_key": SecretStr("chave-supabase-prod-123456"),
+    }
+
+    for token_invalido in ("", "curto-123", "demo-job-token-for-local-only"):
+        with pytest.raises(ValidationError, match="JOB_TOKEN"):
+            Settings(**kwargs_base, job_token=SecretStr(token_invalido))  # type: ignore[arg-type]
+
+    cfg = Settings(**kwargs_base, job_token=SecretStr("segredo-job-producao-longo-12345"))  # type: ignore[arg-type]
+    assert cfg.job_token.get_secret_value() == "segredo-job-producao-longo-12345"
+
+
+# -----------------------------------------------------------------------------
+# H15.CA1 / H15.CA2 / H15.CA3 / BE-17 (#66) - Idempotência e bordas de validade
+# -----------------------------------------------------------------------------
+def test_h15_ca1_job_recalculo_idempotente_nao_duplica_alertas(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Executar o job duas vezes na mesma dataReferencia não cria alertas duplicados."""
+    """H15.CA1: Reexecutar na mesma data ou em dias seguidos (<= 30d) não duplica alerta."""
+    _BANCO_ALERTAS.clear()
     monkeypatch.setenv("JOB_TOKEN", "segredo-job-teste-1234567890")
     headers_job = {"Authorization": "Bearer segredo-job-teste-1234567890"}
-    payload = {"dataReferencia": "2026-12-17"}
 
+    # doc_alfa_1_aso tem validoAte=2027-01-01 -> em 2026-12-17 faltam 15 dias (A_VENCER)
     resp_1 = client.post(
         "/internal/jobs/recalculo-vencimentos",
-        json=payload,
+        json={"dataReferencia": "2026-12-17"},
         headers=headers_job,
     )
     assert resp_1.status_code == 200
@@ -74,18 +101,50 @@ def test_h15_ca3_job_recalculo_idempotente_nao_duplica_alertas(
     assert dados_1["documentosProcessados"] >= 1
     assert dados_1["alertasCriados"] >= 1
 
-    # Segunda execução para a mesma dataReferencia: 0 novos alertas criados (idempotente)
+    alerta_esperado_id = f"{DOC_ALFA_1_ASO}_VENCE_EM_30_DIAS"
+    assert alerta_esperado_id in _BANCO_ALERTAS.get(TNT_ALFA, {})
+    assert _BANCO_ALERTAS[TNT_ALFA][alerta_esperado_id]["tipo"] == "VENCE_EM_30_DIAS"
+
+    # 2ª execução na MESMA dataReferencia: 0 novos alertas
     resp_2 = client.post(
         "/internal/jobs/recalculo-vencimentos",
-        json=payload,
+        json={"dataReferencia": "2026-12-17"},
         headers=headers_job,
     )
     assert resp_2.status_code == 200
-    dados_2 = resp_2.json()
-    assert dados_2["status"] == "CONCLUIDO"
-    assert dados_2["dataReferencia"] == "2026-12-17"
-    assert dados_2["documentosProcessados"] == dados_1["documentosProcessados"]
-    assert dados_2["alertasCriados"] == 0
+    assert resp_2.json()["alertasCriados"] == 0
+
+    # 3ª execução no DIA SEGUINTE (2026-12-18, janela <= 30d): não duplica VENCE_EM_30_DIAS
+    resp_3 = client.post(
+        "/internal/jobs/recalculo-vencimentos",
+        json={"dataReferencia": "2026-12-18"},
+        headers=headers_job,
+    )
+    assert resp_3.status_code == 200
+    assert resp_3.json()["alertasCriados"] == 0
+
+
+@pytest.mark.parametrize(
+    ("offset_dias", "situacao_esperada", "tipo_alerta_esperado"),
+    [
+        (31, "VALIDO", None),
+        (30, "A_VENCER", "VENCE_EM_30_DIAS"),
+        (29, "A_VENCER", "VENCE_EM_30_DIAS"),
+        (0, "A_VENCER", "VENCE_EM_30_DIAS"),
+        (-1, "VENCIDO", "VENCIDO"),
+    ],
+)
+def test_h15_ca2_ca3_bordas_validade_d31_d30_d29_d0_dm1(
+    offset_dias: int,
+    situacao_esperada: str,
+    tipo_alerta_esperado: str | None,
+) -> None:
+    """H15.CA2 e H15.CA3: Valida bordas exatas D+31, D+30, D+29, D e D-1."""
+    data_ref = datetime.date(2026, 11, 20)
+    valido_ate = (data_ref + datetime.timedelta(days=offset_dias)).isoformat()
+    situacao, tipo_alerta = _calcular_situacao_e_marco(valido_ate, data_ref)
+    assert situacao == situacao_esperada
+    assert tipo_alerta == tipo_alerta_esperado
 
 
 # -----------------------------------------------------------------------------

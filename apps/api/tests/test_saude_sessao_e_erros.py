@@ -119,6 +119,7 @@ def test_readyz_consulta_firestore_e_falha_quando_indisponivel(
     monkeypatch.setenv("APP_ENV", "prod")
     monkeypatch.setenv("CPF_HMAC_KEY", "chave-secreta-producao-longa")
     monkeypatch.setenv("SUPABASE_SERVICE_KEY", "chave-de-teste-prod-nao-demo")
+    monkeypatch.setenv("JOB_TOKEN", "segredo-job-producao-longo-12345")
     monkeypatch.setenv("CORS_ORIGINS", "https://app.habilita.com.br")
 
     resp_sem_banco_prod = client.get("/readyz")

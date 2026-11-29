@@ -201,5 +201,6 @@ def test_settings_em_prod_rejeita_chave_vazia_ou_demo() -> None:
         cors_origins=cors_prod,
         cpf_hmac_key=cpf_key_prod,
         supabase_service_key=SecretStr("super-secret-key-prod-12345"),
+        job_token=SecretStr("segredo-job-producao-longo-12345"),
     )
     assert cfg.supabase_service_key.get_secret_value() == "super-secret-key-prod-12345"

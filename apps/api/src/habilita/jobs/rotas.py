@@ -18,12 +18,14 @@ import logging
 import time
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Body, Header
+from fastapi import APIRouter, Body, Depends, Header, Query, Response, status
 from google.cloud.firestore import Client as FirestoreClient
 from pydantic import BaseModel, ConfigDict, Field
 
 from habilita.armazenamento import ArmazenamentoError, SupabaseArmazenamento
-from habilita.comum.erros import nao_autenticado, requisicao_invalida
+from habilita.cadastros.schemas import Pagina
+from habilita.comum.auth import UsuarioAutenticado, exigir_papeis
+from habilita.comum.erros import nao_autenticado, recurso_nao_encontrado, requisicao_invalida
 from habilita.comum.firestore import obter_firestore_client
 from habilita.config import CHAVE_DEMO_SUPABASE, get_settings
 from habilita.trabalhadores.repositorio import (
@@ -40,6 +42,20 @@ TZ_SAO_PAULO = datetime.timezone(datetime.timedelta(hours=-3), name="America/Sao
 UTC = getattr(datetime, "UTC", datetime.timezone.utc)  # noqa: UP017
 
 _BANCO_ALERTAS: dict[str, dict[str, dict[str, Any]]] = {}
+
+
+class Alerta(BaseModel):
+    """Alerta de vencimento de documento (schema Alerta do OpenAPI / RN-12)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    documentoId: str
+    trabalhadorId: str
+    tipo: Literal["VENCE_EM_30_DIAS", "VENCIDO"]
+    validoAte: str | None = None
+    criadoEm: str
+    lidoEm: str | None = None
 
 
 class RecalculoVencimentosPayload(BaseModel):
@@ -92,8 +108,8 @@ def validar_job_token(
 def _calcular_situacao_e_marco(
     valido_ate_str: str,
     data_ref: datetime.date,
-) -> tuple[Literal["VALIDO", "A_VENCER", "VENCIDO"], str | None]:
-    """Calcula a situação de validade (RN-04) e o marco de alerta caso aplicável."""
+) -> tuple[Literal["VALIDO", "A_VENCER", "VENCIDO"], Literal["VENCE_EM_30_DIAS", "VENCIDO"] | None]:
+    """Calcula a situação de validade (RN-04) e o tipo de alerta conforme contrato OpenAPI."""
     try:
         dt_valido = datetime.date.fromisoformat(valido_ate_str)
         dias = (dt_valido - data_ref).days
@@ -103,7 +119,7 @@ def _calcular_situacao_e_marco(
     if dias < 0:
         return "VENCIDO", "VENCIDO"
     if dias <= 30:
-        return "A_VENCER", "A_VENCER_30D"
+        return "A_VENCER", "VENCE_EM_30_DIAS"
     return "VALIDO", None
 
 
@@ -178,7 +194,6 @@ def _expurgar_se_vencido(
 def executar_recalculo_para_data(data_ref: datetime.date) -> tuple[int, int]:
     """Executa recálculo idempotente de documentos, alocações e alertas em todos os tenants."""
     db = obter_firestore_client()
-    data_ref_iso = data_ref.isoformat()
     agora_iso = datetime.datetime.now(UTC).isoformat()
 
     docs_processados = 0
@@ -242,44 +257,49 @@ def executar_recalculo_para_data(data_ref: datetime.date) -> tuple[int, int]:
                         mem_doc["situacaoValidade"] = nova_situacao
 
             if marco is not None:
-                alerta_id = f"alr_{doc_id}_{marco}_{data_ref_iso}"
+                alerta_id = f"{doc_id}_{marco}"
                 alerta_payload = {
                     "id": alerta_id,
                     "documentoId": doc_id,
-                    "trabalhadorId": doc_dados.get("trabalhadorId"),
-                    "tipoDocumentoId": doc_dados.get("tipoDocumentoId"),
-                    "marco": marco,
-                    "situacaoValidade": nova_situacao,
+                    "trabalhadorId": str(doc_dados.get("trabalhadorId", "")),
+                    "tipo": marco,
                     "validoAte": valido_ate_str,
-                    "dataReferencia": data_ref_iso,
                     "criadoEm": agora_iso,
+                    "lidoEm": None,
                 }
                 if _registrar_alerta_idempotente(db, tenant_id, alerta_id, alerta_payload):
                     alertas_criados += 1
 
-        # Recalcula semáforos das alocações do tenant
+        # Recalcula semáforos das alocações do tenant percorrendo todas as páginas
         repo_trb = TrabalhadoresRepositorio(tenant_id=tenant_id, db=db)
-        trabalhadores_lista, _ = repo_trb.listar_trabalhadores(limite=50)
-        for trb_resumo in trabalhadores_lista:
-            trb_det = repo_trb.obter_trabalhador(trb_resumo.id)
-            if not trb_det:
-                continue
-            for aloc in trb_det.alocacoes:
-                nova_aloc = repo_trb.calcular_semaforo(
-                    aloc.contratoId,
-                    trb_resumo.id,
-                    data_referencia=data_ref,
-                )
-                if db is not None:
-                    (
-                        db.collection("tenants")
-                        .document(tenant_id)
-                        .collection("contratos")
-                        .document(aloc.contratoId)
-                        .collection("alocacoes")
-                        .document(trb_resumo.id)
-                        .set(nova_aloc.model_dump())
+        cursor: str | None = None
+        while True:
+            trabalhadores_lista, proximo_cursor = repo_trb.listar_trabalhadores(
+                limite=50, cursor=cursor
+            )
+            for trb_resumo in trabalhadores_lista:
+                trb_det = repo_trb.obter_trabalhador(trb_resumo.id)
+                if not trb_det:
+                    continue
+                for aloc in trb_det.alocacoes:
+                    nova_aloc = repo_trb.calcular_semaforo(
+                        aloc.contratoId,
+                        trb_resumo.id,
+                        data_referencia=data_ref,
                     )
+                    if db is not None:
+                        (
+                            db.collection("tenants")
+                            .document(tenant_id)
+                            .collection("contratos")
+                            .document(aloc.contratoId)
+                            .collection("alocacoes")
+                            .document(trb_resumo.id)
+                            .set(nova_aloc.model_dump())
+                        )
+            if not proximo_cursor:
+                break
+            cursor = proximo_cursor
 
     return docs_processados, alertas_criados
 
@@ -329,3 +349,99 @@ def executar_recalculo_vencimentos(
         alertasCriados=alertas_novos,
         duracaoMs=duracao_ms,
     )
+
+
+@router.get(
+    "/alertas",
+    response_model=Pagina[Alerta],
+    tags=["Conformidade"],
+    operation_id="listarAlertas",
+    summary="Listar alertas de vencimento",
+)
+def listar_alertas(
+    usuario: Annotated[
+        UsuarioAutenticado,
+        Depends(exigir_papeis("admin_contratante", "analista_sst")),
+    ],
+    naoLidos: Annotated[bool, Query()] = True,
+    limite: Annotated[int, Query(ge=1, le=50)] = 20,
+    cursor: Annotated[str | None, Query()] = None,
+) -> Pagina[Alerta]:
+    """Lista alertas de vencimento gerados para o tenant do usuário."""
+    db = obter_firestore_client()
+    todos: list[dict[str, Any]] = []
+    if db is not None:
+        col = db.collection("tenants").document(usuario.tenant_id).collection("alertas")
+        todos = [d.to_dict() for d in col.order_by("id").stream() if d.to_dict() is not None]
+    if not todos and get_settings().app_env == "local":
+        alertas_map = _BANCO_ALERTAS.get(usuario.tenant_id, {})
+        todos = sorted(alertas_map.values(), key=lambda a: str(a["id"]))
+
+    if naoLidos:
+        todos = [a for a in todos if a.get("lidoEm") is None]
+
+    inicio = 0
+    if cursor:
+        for i, item in enumerate(todos):
+            if item["id"] == cursor:
+                inicio = i + 1
+                break
+
+    fatia = todos[inicio : inicio + limite]
+    proximo = fatia[-1]["id"] if inicio + limite < len(todos) else None
+    itens = [
+        Alerta(
+            id=str(a["id"]),
+            documentoId=str(a["documentoId"]),
+            trabalhadorId=str(a.get("trabalhadorId", "")),
+            tipo=a["tipo"],
+            validoAte=a.get("validoAte"),
+            criadoEm=str(a["criadoEm"]),
+            lidoEm=a.get("lidoEm"),
+        )
+        for a in fatia
+    ]
+    return Pagina(itens=itens, proximoCursor=proximo)
+
+
+@router.post(
+    "/alertas/{alerta_id}/leitura",
+    status_code=status.HTTP_204_NO_CONTENT,
+    tags=["Conformidade"],
+    operation_id="marcarAlertaLido",
+    summary="Marcar alerta como lido",
+)
+def marcar_alerta_lido(
+    alerta_id: str,
+    usuario: Annotated[
+        UsuarioAutenticado,
+        Depends(exigir_papeis("admin_contratante", "analista_sst")),
+    ],
+) -> Response:
+    """Marca alerta como lido de forma idempotente (H05.CA4)."""
+    db = obter_firestore_client()
+    agora = datetime.datetime.now(UTC).isoformat()
+    encontrado = False
+    if db is not None:
+        ref = (
+            db.collection("tenants")
+            .document(usuario.tenant_id)
+            .collection("alertas")
+            .document(alerta_id)
+        )
+        snap = ref.get()
+        if snap.exists:
+            encontrado = True
+            dados = snap.to_dict() or {}
+            if not dados.get("lidoEm"):
+                ref.update({"lidoEm": agora})
+    if get_settings().app_env == "local":
+        alertas_map = _BANCO_ALERTAS.get(usuario.tenant_id, {})
+        if alerta_id in alertas_map:
+            encontrado = True
+            if not alertas_map[alerta_id].get("lidoEm"):
+                alertas_map[alerta_id]["lidoEm"] = agora
+
+    if not encontrado:
+        raise recurso_nao_encontrado(f"Alerta '{alerta_id}' não encontrado.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
