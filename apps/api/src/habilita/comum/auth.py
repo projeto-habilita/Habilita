@@ -16,6 +16,7 @@ from typing import Annotated, Any
 from fastapi import Depends, Header
 
 from habilita.comum.erros import acesso_proibido, nao_autenticado
+from habilita.comum.firestore import obter_firebase_app
 
 logger = logging.getLogger(__name__)
 
@@ -55,9 +56,14 @@ def extrair_usuario(
     try:
         from firebase_admin import auth  # type: ignore[import-untyped]
 
+        obter_firebase_app()
         decoded_claims: dict[str, Any] = auth.verify_id_token(token)
     except Exception as exc:
-        raise nao_autenticado(f"Falha ao validar token Firebase: {exc}") from exc
+        logger.warning(
+            "Falha na verificação do token Firebase",
+            extra={"evento": "token_invalido", "erroTipo": type(exc).__name__},
+        )
+        raise nao_autenticado("Token inválido ou expirado.") from exc
 
     uid = str(decoded_claims.get("uid", decoded_claims.get("user_id", "")))
     tenant_id = decoded_claims.get("tenantId")

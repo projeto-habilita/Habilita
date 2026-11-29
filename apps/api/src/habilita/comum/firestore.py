@@ -38,7 +38,11 @@ def obter_firebase_app() -> firebase_admin.App:
         return firebase_admin.get_app()
     except ValueError:
         settings = get_settings()
-        if os.getenv("FIRESTORE_EMULATOR_HOST") or os.getenv("FIREBASE_AUTH_EMULATOR_HOST"):
+        if (
+            os.getenv("FIRESTORE_EMULATOR_HOST")
+            or os.getenv("FIREBASE_AUTH_EMULATOR_HOST")
+            or (settings.app_env == "local" and not os.getenv("GOOGLE_APPLICATION_CREDENTIALS"))
+        ):
             return firebase_admin.initialize_app(
                 credential=EmulatorCredentials(),
                 options={"projectId": settings.firebase_project_id},
