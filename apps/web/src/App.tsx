@@ -4,6 +4,7 @@ import { LoadingState } from './components/LoadingState'
 import { LoginPanel } from './components/LoginPanel'
 import { TrabalhadoresPanel } from './components/TrabalhadoresPanel'
 import { AprovacoesPanel } from './components/AprovacoesPanel'
+import { permissoesDaInterface } from './lib/permissoes'
 
 type HealthState =
   { kind: 'loading' } | { kind: 'success'; status: string } | { kind: 'error'; message: string }
@@ -67,19 +68,20 @@ export default function App() {
       <h1>Habilita</h1>
       <HealthBlock />
       <LoginPanel>
-        {(sessao) => (
-          <>
-            {sessao.papel !== 'porteiro' && <TrabalhadoresPanel sessao={sessao} />}
-            {(sessao.papel === 'admin_contratante' || sessao.papel === 'analista_sst') && (
-              <AprovacoesPanel sessao={sessao} />
-            )}
-            {sessao.papel === 'porteiro' && (
-              <p role="status">
-                A jornada de trabalhadores não está disponível para o perfil porteiro.
-              </p>
-            )}
-          </>
-        )}
+        {(sessao) => {
+          const permissoes = permissoesDaInterface(sessao.papel)
+          return (
+            <>
+              {permissoes.trabalhadores && <TrabalhadoresPanel sessao={sessao} />}
+              {permissoes.filaAprovacao && <AprovacoesPanel sessao={sessao} />}
+              {!permissoes.trabalhadores && !permissoes.filaAprovacao && (
+                <p role="status">
+                  Seu perfil não tem acesso às jornadas de trabalhadores e aprovação.
+                </p>
+              )}
+            </>
+          )
+        }}
       </LoginPanel>
     </main>
   )
