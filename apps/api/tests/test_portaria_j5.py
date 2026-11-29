@@ -192,8 +192,7 @@ def test_h04_ca2_qa15_porteiro_consulta_bloqueado_sem_vazar_documentos_e_registr
         "orientacao",
         "expiraEm",
     }
-    assert datos_obrigatorios := {"consultaId", "resultado", "orientacao", "expiraEm"}
-    assert datos_obrigatorios.issubset(dados.keys())
+    assert {"consultaId", "resultado", "orientacao", "expiraEm"}.issubset(dados.keys())
     assert dados["resultado"] == "BLOQUEADO"
     assert set(dados["trabalhador"].keys()) == {"id", "nome", "cpfMascarado"}
 

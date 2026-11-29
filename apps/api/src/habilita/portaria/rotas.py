@@ -291,7 +291,7 @@ def registrar_acesso(
         Depends(exigir_papeis("porteiro")),
     ],
 ) -> AcessoResponse:
-    """Registra a decisão de entrada ou barramento vinculada a uma consulta recente (H18 / RN-11)."""
+    """Registra a decisão de entrada ou barramento vinculada a uma consulta (H18 / RN-11)."""
     db = obter_firestore_client()
     consulta_dados: dict[str, Any] | None = None
 
