@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { FirebaseError } from 'firebase/app'
 import {
   getIdTokenResult,
@@ -83,6 +83,7 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
   const [verificando, setVerificando] = useState(true)
   const [enviando, setEnviando] = useState(false)
   const [erro, setErro] = useState('')
+  const versaoAutenticacao = useRef(0)
 
   useEffect(() => {
     const instancia = auth
@@ -93,6 +94,7 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
       instancia,
       (usuario) => {
         if (!ativo) return
+        const versao = ++versaoAutenticacao.current
         if (!usuario) {
           setSessao(null)
           onSessionChange(null)
@@ -103,23 +105,34 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
         void (async () => {
           try {
             const proximaSessao = await obterSessao(usuario)
-            if (!ativo) return
+            if (
+              !ativo ||
+              versao !== versaoAutenticacao.current ||
+              instancia.currentUser?.uid !== usuario.uid
+            )
+              return
             setSessao(proximaSessao)
             onSessionChange(proximaSessao)
             setErro('')
           } catch {
-            if (!ativo) return
+            if (
+              !ativo ||
+              versao !== versaoAutenticacao.current ||
+              instancia.currentUser?.uid !== usuario.uid
+            )
+              return
             setSessao(null)
             onSessionChange(null)
             setErro('Conta sem permissões válidas no Habilita.')
             await signOut(instancia).catch(() => undefined)
           } finally {
-            if (ativo) setVerificando(false)
+            if (ativo && versao === versaoAutenticacao.current) setVerificando(false)
           }
         })()
       },
       () => {
         if (!ativo) return
+        versaoAutenticacao.current += 1
         setSessao(null)
         onSessionChange(null)
         setErro('Não foi possível restaurar a sessão.')
@@ -129,6 +142,7 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
 
     return () => {
       ativo = false
+      versaoAutenticacao.current += 1
       unsubscribe()
     }
   }, [onSessionChange])
@@ -152,12 +166,14 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
     if (!auth) return
     setErro('')
     setEnviando(true)
+    versaoAutenticacao.current += 1
+    // Oculta imediatamente dados de qualquer sessão anterior.
+    setSessao(null)
+    onSessionChange(null)
     try {
       await signOut(auth)
-      setSessao(null)
-      onSessionChange(null)
-    } catch (error) {
-      setErro(mensagemAutenticacao(error))
+    } catch {
+      setErro('Não foi possível concluir o logout. Recarregue a página e tente novamente.')
     } finally {
       setEnviando(false)
     }
