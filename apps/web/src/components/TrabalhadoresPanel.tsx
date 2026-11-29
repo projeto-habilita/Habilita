@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getIdToken } from 'firebase/auth'
 import { ErrorState } from './ErrorState'
 import { LoadingState } from './LoadingState'
+import { SemaforoTrabalhador } from './SemaforoTrabalhador'
 import type { SessaoAutenticada } from './LoginPanel'
 import './TrabalhadoresPanel.css'
 
@@ -46,7 +47,8 @@ function ePaginaTrabalhadores(valor: unknown): valor is PaginaTrabalhadores {
 }
 
 function mensagemErro(status: number): string {
-  if (status === 401) return 'Sua sessão expirou. Saia e entre novamente.'
+  if (status === 401)
+    return 'A API não aceitou a sessão (HTTP 401). Se persistir após entrar novamente, contate o suporte.'
   if (status === 403) return 'Seu perfil não tem permissão para listar trabalhadores.'
   if (status === 503) return 'A API está temporariamente indisponível. Tente novamente.'
   return `Não foi possível listar os trabalhadores (HTTP ${status}).`
@@ -57,6 +59,7 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
   const [cursores, setCursores] = useState<Array<string | null>>([null])
   const [indice, setIndice] = useState(0)
   const [tentativas, setTentativas] = useState(0)
+  const [trabalhadorSelecionado, setTrabalhadorSelecionado] = useState<string | null>(null)
   const cursor = cursores[indice] ?? null
 
   useEffect(() => {
@@ -77,6 +80,7 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
 
         const response = await fetch(url, {
           headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
           signal: controller.signal,
         })
         if (!response.ok) {
@@ -154,6 +158,7 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
                 <th scope="col">CPF</th>
                 <th scope="col">Terceirizada</th>
                 <th scope="col">Situação</th>
+                <th scope="col">Semáforo</th>
               </tr>
             </thead>
             <tbody>
@@ -167,12 +172,36 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
                       {trabalhador.ativo ? 'Ativo' : 'Inativo'}
                     </span>
                   </td>
+                  <td>
+                    <button
+                      type="button"
+                      aria-expanded={trabalhadorSelecionado === trabalhador.id}
+                      onClick={() =>
+                        setTrabalhadorSelecionado((atual) =>
+                          atual === trabalhador.id ? null : trabalhador.id,
+                        )
+                      }
+                    >
+                      {trabalhadorSelecionado === trabalhador.id
+                        ? 'Fechar semáforo'
+                        : 'Ver semáforo'}
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+      {trabalhadorSelecionado &&
+        estado.kind === 'success' &&
+        estado.pagina.itens.some((t) => t.id === trabalhadorSelecionado) && (
+          <SemaforoTrabalhador
+            key={trabalhadorSelecionado}
+            sessao={sessao}
+            trabalhadorId={trabalhadorSelecionado}
+          />
+        )}
       {estado.kind === 'success' && (
         <nav className="trabalhadores-panel__pagination" aria-label="Paginação de trabalhadores">
           <button type="button" onClick={paginaAnterior} disabled={indice === 0}>

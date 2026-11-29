@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { FirebaseError } from 'firebase/app'
 import {
   getIdTokenResult,
-  onAuthStateChanged,
+  onIdTokenChanged,
   signInWithEmailAndPassword,
   signOut,
   type User,
@@ -18,10 +18,11 @@ export type SessaoAutenticada = {
   email: string
   papel: Papel
   tenantId: string
+  terceirizadaId?: string
 }
 
 type LoginPanelProps = {
-  onSessionChange: (sessao: SessaoAutenticada | null) => void
+  children: (sessao: SessaoAutenticada) => ReactNode
 }
 
 function papelValido(papel: unknown): papel is Papel {
@@ -34,7 +35,7 @@ function papelValido(papel: unknown): papel is Papel {
 }
 
 async function obterSessao(usuario: User): Promise<SessaoAutenticada> {
-  const resultado = await getIdTokenResult(usuario, true)
+  const resultado = await getIdTokenResult(usuario)
   const { papel, tenantId, terceirizadaId } = resultado.claims
 
   if (
@@ -51,6 +52,7 @@ async function obterSessao(usuario: User): Promise<SessaoAutenticada> {
     email: usuario.email ?? 'Usuário autenticado',
     papel,
     tenantId,
+    terceirizadaId: typeof terceirizadaId === 'string' ? terceirizadaId : undefined,
   }
 }
 
@@ -76,7 +78,7 @@ function mensagemAutenticacao(erro: unknown): string {
   return 'Não foi possível concluir a autenticação.'
 }
 
-export function LoginPanel({ onSessionChange }: LoginPanelProps) {
+export function LoginPanel({ children }: LoginPanelProps) {
   const [email, setEmail] = useState('')
   const [senha, setSenha] = useState('')
   const [sessao, setSessao] = useState<SessaoAutenticada | null>(null)
@@ -84,45 +86,41 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
   const [enviando, setEnviando] = useState(false)
   const [erro, setErro] = useState('')
   const versaoAutenticacao = useRef(0)
+  const bloqueiaSessao = useRef(false)
 
   useEffect(() => {
     const instancia = auth
     if (!instancia) return
 
     let ativo = true
-    const unsubscribe = onAuthStateChanged(
+    const unsubscribe = onIdTokenChanged(
       instancia,
       (usuario) => {
-        if (!ativo) return
+        if (!ativo || usuario !== instancia.currentUser) return
         const versao = ++versaoAutenticacao.current
         if (!usuario) {
           setSessao(null)
-          onSessionChange(null)
           setVerificando(false)
           return
         }
 
+        if (bloqueiaSessao.current) return
+        setSessao((atual) => (atual?.usuario === usuario ? atual : null))
+        const callbackVigente = () =>
+          ativo &&
+          !bloqueiaSessao.current &&
+          versao === versaoAutenticacao.current &&
+          instancia.currentUser === usuario
+
         void (async () => {
           try {
             const proximaSessao = await obterSessao(usuario)
-            if (
-              !ativo ||
-              versao !== versaoAutenticacao.current ||
-              instancia.currentUser?.uid !== usuario.uid
-            )
-              return
+            if (!callbackVigente()) return
             setSessao(proximaSessao)
-            onSessionChange(proximaSessao)
             setErro('')
           } catch {
-            if (
-              !ativo ||
-              versao !== versaoAutenticacao.current ||
-              instancia.currentUser?.uid !== usuario.uid
-            )
-              return
+            if (!callbackVigente()) return
             setSessao(null)
-            onSessionChange(null)
             setErro('Conta sem permissões válidas no Habilita.')
             await signOut(instancia).catch(() => undefined)
           } finally {
@@ -134,7 +132,6 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
         if (!ativo) return
         versaoAutenticacao.current += 1
         setSessao(null)
-        onSessionChange(null)
         setErro('Não foi possível restaurar a sessão.')
         setVerificando(false)
       },
@@ -145,7 +142,7 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
       versaoAutenticacao.current += 1
       unsubscribe()
     }
-  }, [onSessionChange])
+  }, [])
 
   async function entrar(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -153,6 +150,7 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
     setErro('')
     setEnviando(true)
     try {
+      bloqueiaSessao.current = false
       await signInWithEmailAndPassword(auth, email.trim(), senha)
       setSenha('')
     } catch (error) {
@@ -166,12 +164,13 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
     if (!auth) return
     setErro('')
     setEnviando(true)
+    bloqueiaSessao.current = true
     versaoAutenticacao.current += 1
-    // Oculta imediatamente dados de qualquer sessão anterior.
     setSessao(null)
-    onSessionChange(null)
+    setEmail('')
     try {
       await signOut(auth)
+      bloqueiaSessao.current = false
     } catch {
       setErro('Não foi possível concluir o logout. Recarregue a página e tente novamente.')
     } finally {
@@ -200,21 +199,30 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
   }
 
   if (sessao) {
+    const escopo = JSON.stringify([
+      sessao.usuario.uid,
+      sessao.tenantId,
+      sessao.papel,
+      sessao.terceirizadaId,
+    ])
     return (
-      <section aria-labelledby="session-title" className="login-panel">
-        <h2 id="session-title">Sessão autenticada</h2>
-        <p role="status">Login realizado com sucesso.</p>
-        <dl className="login-panel__details">
-          <dt>Usuário</dt>
-          <dd>{sessao.email}</dd>
-          <dt>Perfil</dt>
-          <dd>{sessao.papel}</dd>
-        </dl>
-        {erro && <p role="alert">{erro}</p>}
-        <button type="button" onClick={() => void sair()} disabled={enviando}>
-          {enviando ? 'Saindo...' : 'Sair'}
-        </button>
-      </section>
+      <>
+        <section aria-labelledby="session-title" className="login-panel">
+          <h2 id="session-title">Sessão autenticada</h2>
+          <p role="status">Login realizado com sucesso.</p>
+          <dl className="login-panel__details">
+            <dt>Usuário</dt>
+            <dd>{sessao.email}</dd>
+            <dt>Perfil</dt>
+            <dd>{sessao.papel}</dd>
+          </dl>
+          {erro && <p role="alert">{erro}</p>}
+          <button type="button" onClick={() => void sair()} disabled={enviando}>
+            {enviando ? 'Saindo...' : 'Sair'}
+          </button>
+        </section>
+        <Fragment key={escopo}>{children(sessao)}</Fragment>
+      </>
     )
   }
 
