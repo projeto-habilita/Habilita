@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useId, useState } from 'react'
 import { getIdToken } from 'firebase/auth'
 import { ErrorState } from './ErrorState'
 import { LoadingState } from './LoadingState'
@@ -60,6 +60,7 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
   const [indice, setIndice] = useState(0)
   const [tentativas, setTentativas] = useState(0)
   const [trabalhadorSelecionado, setTrabalhadorSelecionado] = useState<string | null>(null)
+  const semaforoId = useId()
   const cursor = cursores[indice] ?? null
 
   useEffect(() => {
@@ -162,46 +163,53 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
               </tr>
             </thead>
             <tbody>
-              {estado.pagina.itens.map((trabalhador) => (
-                <tr key={trabalhador.id}>
-                  <td>{trabalhador.nome}</td>
-                  <td>{trabalhador.cpfMascarado}</td>
-                  <td>{trabalhador.terceirizadaId}</td>
-                  <td>
-                    <span className={trabalhador.ativo ? 'status-ativo' : 'status-inativo'}>
-                      {trabalhador.ativo ? 'Ativo' : 'Inativo'}
-                    </span>
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      aria-expanded={trabalhadorSelecionado === trabalhador.id}
-                      onClick={() =>
-                        setTrabalhadorSelecionado((atual) =>
-                          atual === trabalhador.id ? null : trabalhador.id,
-                        )
-                      }
-                    >
-                      {trabalhadorSelecionado === trabalhador.id
-                        ? 'Fechar semáforo'
-                        : 'Ver semáforo'}
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {estado.pagina.itens.map((trabalhador) => {
+                const expandido = trabalhadorSelecionado === trabalhador.id
+                const acao = expandido ? 'Fechar semáforo' : 'Ver semáforo'
+
+                return (
+                  <Fragment key={trabalhador.id}>
+                    <tr>
+                      <td>{trabalhador.nome}</td>
+                      <td>{trabalhador.cpfMascarado}</td>
+                      <td>{trabalhador.terceirizadaId}</td>
+                      <td>
+                        <span className={trabalhador.ativo ? 'status-ativo' : 'status-inativo'}>
+                          {trabalhador.ativo ? 'Ativo' : 'Inativo'}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          aria-label={`${acao} de ${trabalhador.nome}`}
+                          aria-expanded={expandido}
+                          aria-controls={expandido ? semaforoId : undefined}
+                          onClick={() =>
+                            setTrabalhadorSelecionado(expandido ? null : trabalhador.id)
+                          }
+                        >
+                          {acao}
+                        </button>
+                      </td>
+                    </tr>
+                    {expandido && (
+                      <tr>
+                        <td colSpan={5}>
+                          <SemaforoTrabalhador
+                            id={semaforoId}
+                            sessao={sessao}
+                            trabalhadorId={trabalhador.id}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                )
+              })}
             </tbody>
           </table>
         </div>
       )}
-      {trabalhadorSelecionado &&
-        estado.kind === 'success' &&
-        estado.pagina.itens.some((t) => t.id === trabalhadorSelecionado) && (
-          <SemaforoTrabalhador
-            key={trabalhadorSelecionado}
-            sessao={sessao}
-            trabalhadorId={trabalhadorSelecionado}
-          />
-        )}
       {estado.kind === 'success' && (
         <nav className="trabalhadores-panel__pagination" aria-label="Paginação de trabalhadores">
           <button type="button" onClick={paginaAnterior} disabled={indice === 0}>

@@ -45,6 +45,11 @@
   cursor: not-allowed;
 }
 
+.trabalhadores-panel button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 .trabalhadores-panel__empty {
   padding: 1.5rem;
   text-align: center;

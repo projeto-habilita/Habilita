@@ -49,9 +49,11 @@ const ESTADOS = {
 } as const
 
 export function SemaforoTrabalhador({
+  id,
   sessao,
   trabalhadorId,
 }: {
+  id: string
   sessao: SessaoAutenticada
   trabalhadorId: string
 }) {
@@ -103,14 +105,16 @@ export function SemaforoTrabalhador({
   }, [sessao.usuario, trabalhadorId, tentativas])
 
   return (
-    <section className="semaforo-trabalhador" aria-label="Semáforo do trabalhador">
+    <section id={id} className="semaforo-trabalhador" aria-labelledby={`${id}-titulo`}>
+      <h3 id={`${id}-titulo`}>
+        {estado.kind === 'success' ? `Semáforo: ${estado.dados.nome}` : 'Semáforo do trabalhador'}
+      </h3>
       {estado.kind === 'loading' && <LoadingState message="Carregando semáforo..." />}
       {estado.kind === 'error' && (
         <ErrorState message={estado.message} onRetry={() => setTentativas((n) => n + 1)} />
       )}
       {estado.kind === 'success' && (
         <>
-          <h3>Semáforo: {estado.dados.nome}</h3>
           {estado.dados.alocacoes.length === 0 && (
             <p role="status">Este trabalhador não possui alocações em contratos.</p>
           )}
@@ -119,7 +123,9 @@ export function SemaforoTrabalhador({
               <p>
                 <strong>Contrato:</strong> {alocacao.contratoId}
               </p>
-              <p className={`semaforo-trabalhador__${alocacao.semaforo.toLowerCase()}`}>
+              <p
+                className={`semaforo-trabalhador__estado semaforo-trabalhador__${alocacao.semaforo.toLowerCase()}`}
+              >
                 <span aria-hidden="true">{ESTADOS[alocacao.semaforo].icon}</span>{' '}
                 <strong>{ESTADOS[alocacao.semaforo].label}</strong>
               </p>
