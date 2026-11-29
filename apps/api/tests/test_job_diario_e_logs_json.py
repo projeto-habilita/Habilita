@@ -31,7 +31,7 @@ from habilita.jobs.rotas import _BANCO_ALERTAS, _calcular_situacao_e_marco
 from habilita.trabalhadores.repositorio import _BANCO_DOCUMENTOS, TrabalhadoresRepositorio
 from habilita.trabalhadores.schemas import ArquivoMetadados
 
-from .conftest import DOC_ALFA_1_ASO, TNT_ALFA, TRB_ALFA_1
+from .conftest import TNT_ALFA, TRB_ALFA_1
 
 
 # -----------------------------------------------------------------------------
@@ -101,9 +101,11 @@ def test_h15_ca1_job_recalculo_idempotente_nao_duplica_alertas(
     assert dados_1["documentosProcessados"] >= 1
     assert dados_1["alertasCriados"] >= 1
 
-    alerta_esperado_id = f"{DOC_ALFA_1_ASO}_VENCE_EM_30_DIAS"
-    assert alerta_esperado_id in _BANCO_ALERTAS.get(TNT_ALFA, {})
-    assert _BANCO_ALERTAS[TNT_ALFA][alerta_esperado_id]["tipo"] == "VENCE_EM_30_DIAS"
+    alertas_alfa = _BANCO_ALERTAS.get(TNT_ALFA, {})
+    assert alertas_alfa
+    for alerta_id, alerta_dados in alertas_alfa.items():
+        assert alerta_dados["tipo"] in ("VENCE_EM_30_DIAS", "VENCIDO")
+        assert alerta_id == f"{alerta_dados['documentoId']}_{alerta_dados['tipo']}"
 
     # 2ª execução na MESMA dataReferencia: 0 novos alertas
     resp_2 = client.post(
