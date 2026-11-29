@@ -18,6 +18,7 @@ CHAVE_DEMO_SUPABASE: str = (
     "ICAgICJpYXQiOiAxNjQxNzY5MjAwLAogICAgImV4cCI6IDE3OTk1MzU2MDAKfQ."
     "DaYlNEoUrrEn2Ig7tqibS-PHK5vgusbcbo7X36XVt4Q"
 )
+TOKEN_DEMO_JOB: str = "demo-job-token-for-local-only"  # noqa: S105
 
 
 class Settings(BaseSettings):
@@ -102,6 +103,14 @@ class Settings(BaseSettings):
     # Chave service_role (SecretStr). Em prod, deve ser fornecida via ambiente e nunca ser a demo.
     supabase_service_key: SecretStr = Field(default=SecretStr(""))
 
+    # Job diário de recálculo e expurgo (ADR 0007 e ADR 0010)
+    # Token compartilhado com o GitHub Actions (mínimo de 16 caracteres quando configurado).
+    job_token: SecretStr = Field(default=SecretStr(TOKEN_DEMO_JOB))
+    # Prazo de retenção para expurgo de arquivos em dias (ADR 0006 §3.4 / DO-13).
+    expurgo_retencao_dias: int = Field(default=90, ge=1, le=3650)
+    # Credencial opcional da conta de serviço do Firebase Admin em JSON ou Base64 (SG-05).
+    firebase_service_account_json: SecretStr = Field(default=SecretStr(""))
+
     @model_validator(mode="after")
     def validar_segredos_em_prod(self) -> Settings:
         """Garante que segredos obrigatórios não estejam vazios ou com chaves demo em produção."""
@@ -111,6 +120,12 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "Em produção (APP_ENV=prod), SUPABASE_SERVICE_KEY é obrigatória "
                     "e não pode usar a chave demo."
+                )
+            token_job = self.job_token.get_secret_value().strip()
+            if not token_job or len(token_job) < 16 or token_job == TOKEN_DEMO_JOB:
+                raise ValueError(
+                    "Em produção (APP_ENV=prod), JOB_TOKEN é obrigatório (mínimo 16 caracteres) "
+                    "e não pode usar o valor demo."
                 )
         return self
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import Annotated, Any
 
 from fastapi import Depends, Header
@@ -19,6 +20,21 @@ from habilita.comum.erros import acesso_proibido, nao_autenticado
 from habilita.comum.firestore import obter_firebase_app
 
 logger = logging.getLogger(__name__)
+
+_tenant_id_ctx: ContextVar[list[str | None] | None] = ContextVar("tenant_id_ctx", default=None)
+
+
+def definir_tenant_id_atual(tenant_id: str | None) -> None:
+    """Registra o tenantId da requisição atual na caixa mutável compartilhada com o middleware."""
+    caixa = _tenant_id_ctx.get()
+    if caixa is not None:
+        caixa[0] = tenant_id
+
+
+def obter_tenant_id_atual() -> str | None:
+    """Retorna o tenantId da requisição atual armazenado no contexto."""
+    caixa = _tenant_id_ctx.get()
+    return caixa[0] if caixa else None
 
 
 class UsuarioAutenticado:
@@ -78,6 +94,8 @@ def extrair_usuario(
             extra={"evento": "claims_ausentes", "tenantId": bool(tenant_id), "papel": bool(papel)},
         )
         raise acesso_proibido("Token não contém as custom claims necessárias (tenantId, papel).")
+
+    definir_tenant_id_atual(str(tenant_id))
 
     return UsuarioAutenticado(
         uid=uid,
