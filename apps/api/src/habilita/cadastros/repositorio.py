@@ -481,6 +481,10 @@ class CadastrosRepositorio:
         if get_settings().app_env == "local":
             _BANCO_AUDITORIA.setdefault(self.tenant_id, []).append(registro)
 
+    def registrar_evento_auditoria(self, evento: dict[str, Any]) -> None:
+        """Grava um evento de auditoria do tenant (uso por outros módulos, ex.: portaria)."""
+        self._registrar_auditoria(evento)
+
     def listar_auditoria(self) -> list[dict[str, Any]]:
         """Eventos de auditoria do tenant, do mais antigo ao mais recente."""
         if self.db is not None:
