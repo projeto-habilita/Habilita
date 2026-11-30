@@ -70,8 +70,8 @@ jobs:
           version: "0.13.1"
           python-version: "3.12"
 
-      - name: Instalar Vercel CLI
-        run: npm install --global vercel@latest
+      - name: Instalar Vercel CLI (versão fixa)
+        run: npm install --global vercel@68.0.0
 
       - name: Preparar diretório limpo de deploy (sem .git)
         run: |

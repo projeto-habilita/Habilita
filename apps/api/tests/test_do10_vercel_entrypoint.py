@@ -23,15 +23,18 @@ def test_do10_vercel_app_expoe_instancia_fastapi() -> None:
     assert spec is not None and spec.loader is not None
     modulo = importlib.util.module_from_spec(spec)
     sys.modules[nome_modulo] = modulo
-    spec.loader.exec_module(modulo)
+    try:
+        spec.loader.exec_module(modulo)
 
-    assert isinstance(modulo.app, FastAPI)
-    paths = modulo.app.openapi()["paths"]
-    assert "/healthz" in paths
-    assert "/readyz" in paths
-    assert "/internal/jobs/recalculo-vencimentos" in paths
+        assert isinstance(modulo.app, FastAPI)
+        paths = modulo.app.openapi()["paths"]
+        assert "/healthz" in paths
+        assert "/readyz" in paths
+        assert "/internal/jobs/recalculo-vencimentos" in paths
 
-    client = TestClient(modulo.app)
-    resp = client.get("/healthz")
-    assert resp.status_code == 200
-    assert resp.json() == {"status": "ok"}
+        client = TestClient(modulo.app)
+        resp = client.get("/healthz")
+        assert resp.status_code == 200
+        assert resp.json() == {"status": "ok"}
+    finally:
+        sys.modules.pop(nome_modulo, None)
