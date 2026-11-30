@@ -1,0 +1,37 @@
+.semaforo-trabalhador {
+  padding: 1rem;
+  border: 1px solid #dbe4ee;
+  background: #f7f9fc;
+  border-radius: 8px;
+}
+.semaforo-trabalhador h3 {
+  margin-top: 0;
+}
+.semaforo-trabalhador__alocacao {
+  border-bottom: 1px solid #dbe4ee;
+  padding-block: 0.5rem;
+}
+.semaforo-trabalhador__estado {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  margin-block: 0 0.5rem;
+}
+.semaforo-trabalhador__verde {
+  color: #176340;
+  background: #e9f7ee;
+}
+.semaforo-trabalhador__amarelo {
+  color: #805400;
+  background: #fff4d1;
+}
+.semaforo-trabalhador__vermelho {
+  color: #a1232c;
+  background: #fcecef;
+}
+.semaforo-trabalhador li {
+  margin-block: 0.25rem;
+}

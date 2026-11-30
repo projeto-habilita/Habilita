@@ -76,6 +76,34 @@ def test_h07_ca4_token_invalido_continua_401(monkeypatch: pytest.MonkeyPatch) ->
     with pytest.raises(AppException) as exc_info:
         extrair_usuario(authorization="Bearer qualquer")
     assert exc_info.value.status_code == 401
+    assert exc_info.value.detail == "Token inválido ou expirado."
+
+
+def test_issue_135_extrair_usuario_inicializa_firebase_admin_antes_de_validar_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #135: garante que obter_firebase_app() é chamado antes de auth.verify_id_token."""
+    import firebase_admin  # type: ignore[import-untyped]
+
+    # Remove app default caso já exista no processo de teste
+    for app_inst in list(firebase_admin._apps.values()):
+        firebase_admin.delete_app(app_inst)
+
+    def _verificar_com_app_inicializado(_token: str) -> dict[str, str]:
+        # Se obter_firebase_app() não tivesse sido chamado antes, get_app() levantaria ValueError
+        app_default = firebase_admin.get_app()
+        assert app_default is not None
+        return {
+            "uid": "uid_admin_alfa",
+            "tenantId": "tnt_alfa",
+            "papel": "admin_contratante",
+        }
+
+    monkeypatch.setattr("firebase_admin.auth.verify_id_token", _verificar_com_app_inicializado)
+    usuario = extrair_usuario(authorization="Bearer token-valido-emulador")
+    assert usuario.uid == "uid_admin_alfa"
+    assert usuario.tenant_id == "tnt_alfa"
+    assert usuario.papel == "admin_contratante"
 
 
 # -----------------------------------------------------------------------------

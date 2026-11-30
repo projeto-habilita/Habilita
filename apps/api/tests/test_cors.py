@@ -83,6 +83,7 @@ def test_cors_origins_em_producao_exige_https_e_nao_vazio(monkeypatch: pytest.Mo
     monkeypatch.setenv("APP_ENV", "prod")
     monkeypatch.setenv("CPF_HMAC_KEY", "chave-secreta-producao-longa")
     monkeypatch.setenv("SUPABASE_SERVICE_KEY", "chave-de-teste-prod-nao-demo")
+    monkeypatch.setenv("JOB_TOKEN", "segredo-job-producao-longo-12345")
 
     # Lista vazia é rejeitada
     monkeypatch.setenv("CORS_ORIGINS", "")
