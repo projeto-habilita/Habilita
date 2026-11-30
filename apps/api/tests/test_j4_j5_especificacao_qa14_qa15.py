@@ -153,11 +153,6 @@ def test_qa14_job_recalculo_multiplas_execucoes_mesmo_dia_nao_duplica_alertas(
 # =============================================================================
 # [QA-15] #90 — Consulta na portaria sem vazamento de dados (J5 / H04)
 # =============================================================================
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Rota POST /liberacoes/consultas (J5 / H04 / ADR 0008) ainda não implementada.",
-)
 def test_qa15_porteiro_consulta_bloqueado_sem_vazar_documentos_urls_ou_motivos(
     client: TestClient,
     headers_admin_alfa: dict[str, str],
@@ -269,11 +264,6 @@ def trabalhad_id_esperado(trabalhador_resumo: dict[str, Any], trb_id: str) -> bo
     return trabalhador_resumo.get("id") == trb_id
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Rota POST /liberacoes/consultas (J5 / H04 / ADR 0008) ainda não implementada.",
-)
 def test_qa15_porteiro_consulta_cpf_nao_cadastrado_sem_vazar_metadados(
     client: TestClient,
     headers_porteiro_alfa: dict[str, str],

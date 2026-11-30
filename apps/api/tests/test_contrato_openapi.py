@@ -268,7 +268,7 @@ CONTRATO_CANONICO_OPENAPI: tuple[OperacaoOpenAPI, ...] = (
         ("porteiro", "admin_contratante", "analista_sst"),
         200,
         ("200", "400", "401", "403", "429"),
-        False,
+        True,
     ),
     OperacaoOpenAPI(
         "POST",
@@ -277,7 +277,7 @@ CONTRATO_CANONICO_OPENAPI: tuple[OperacaoOpenAPI, ...] = (
         ("porteiro",),
         201,
         ("201", "400", "401", "403", "404", "409", "422"),
-        False,
+        True,
     ),
     OperacaoOpenAPI(
         "GET",
