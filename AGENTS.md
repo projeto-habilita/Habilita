@@ -93,7 +93,7 @@ Se uma ADR **aprovada** no `habilita-docs` contradisser este arquivo, a ADR venc
 ### Validação e dados pessoais
 - Pydantic v2 com `extra="forbid"`, limites explícitos e `response_model` em toda rota.
 - Erros no formato Problem Details (RFC 9457).
-- Upload **multipart pela API**: **PDF ou JPG até 5 MB (5.000.000 bytes)**; 5.000.001 → 413; outro tipo → 415; tipo verificado pela assinatura de bytes (não pela extensão); imagens comprimidas no cliente (máx. 2000 px, JPEG 0,8) e miniatura de JPG gerada na API. Download por URL assinada de 300 s. Expurgo 90 dias depois de o arquivo deixar de ser necessário, feito pelo job diário (ADR 0006).
+- Upload **multipart pela API**: **PDF ou JPG até 4,4 MB (4.400.000 bytes)** (margem para o teto de 4,5 MB da Vercel Hobby); 4.400.001 → 413; outro tipo → 415; tipo verificado pela assinatura de bytes (não pela extensão); imagens comprimidas no cliente (máx. 2000 px, JPEG 0,8) e miniatura de JPG gerada na API. Download por URL assinada de 300 s. Expurgo 90 dias depois de o arquivo deixar de ser necessário, feito pelo job diário (ADR 0006).
 - Portaria: a resposta da consulta nunca traz dado de documento (tipo, motivo, validade, semáforo ou contrato), só o resultado e uma orientação genérica (ADR 0008).
 - CPF nunca em URL (consulta da portaria é POST com CPF no corpo) e armazenado como hash HMAC.
 - Logs sem dados pessoais.

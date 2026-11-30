@@ -843,9 +843,9 @@ def test_conformidade_rfc9457_erros_4xx_e_5xx(
     resp_409 = client.post(f"/documentos/{DOC_ALFA_1_ASO}/aprovacao", headers=headers_analista_alfa)
     _assert_problem_details_rfc9457(resp_409, 409, f"/documentos/{DOC_ALFA_1_ASO}/aprovacao")
 
-    # 413 - Payload maior que 5.000.000 bytes
+    # 413 - Payload maior que 4.400.000 bytes
     amanha = (datetime.date.today() + datetime.timedelta(days=365)).isoformat()
-    payload_grande = b"%PDF" + b"0" * 5_000_000
+    payload_grande = b"%PDF" + b"0" * 4_400_000
     resp_413 = client.post(
         f"/trabalhadores/{TRB_ALFA_1}/documentos",
         files={"arquivo": ("grande.pdf", io.BytesIO(payload_grande), "application/pdf")},

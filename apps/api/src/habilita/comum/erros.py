@@ -108,7 +108,7 @@ def conflito(
 
 
 def entidade_muito_grande(
-    detail: str = "O arquivo excede o limite máximo permitido de 5.000.000 bytes.",
+    detail: str = "O arquivo excede o limite máximo permitido de 4.400.000 bytes.",
 ) -> AppException:
     return AppException(
         status_code=413,

@@ -256,7 +256,7 @@ def test_h02_ca5_t_upl_02_11_upload_jpeg_e_pdf_no_limite_exato_5mb_retorna_201(
     headers_admin_alfa: dict[str, str],
     headers_terceirizada_1_alfa: dict[str, str],
 ) -> None:
-    """H02.CA5 (T-UPL-02, T-UPL-11): Aceita JPEG válido e PDF de 4.999.999 e 5.000.000 bytes."""
+    """H02.CA5 (T-UPL-02, T-UPL-11): Aceita JPEG válido e PDF de 4.399.999 e 4.400.000 bytes."""
     trb_id = _criar_trabalhador_alfa(client, headers_admin_alfa, "Trab Limite Upload", 101)
 
     # 1. JPEG válido por assinatura mágica
@@ -272,8 +272,8 @@ def test_h02_ca5_t_upl_02_11_upload_jpeg_e_pdf_no_limite_exato_5mb_retorna_201(
     assert doc_jpg["statusRevisao"] == "PENDENTE"
     assert doc_jpg["arquivo"]["contentType"] == "image/jpeg"
 
-    # 2. PDF com 4.999.999 bytes (T-UPL-11) e 5.000.000 bytes (T-UPL-02)
-    for tamanho in (4_999_999, 5_000_000):
+    # 2. PDF com 4.399.999 bytes (T-UPL-11) e 4.400.000 bytes (T-UPL-02)
+    for tamanho in (4_399_999, 4_400_000):
         pdf_bytes = b"%PDF-1.4" + b"0" * (tamanho - 8)
         resp_pdf = client.post(
             f"/trabalhadores/{trb_id}/documentos",

@@ -340,47 +340,47 @@ jobs:
             exit 1
           fi
 
-          echo "==> Validando BVA do limite de upload (5.000.000 bytes) e negação anon (ADR 0006/0011)..."
+          echo "==> Validando BVA do limite de upload (4.400.000 bytes) e negação anon (ADR 0006/0011)..."
           anon_key="${SUPABASE_ANON_KEY:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyAgCiAgICAicm9sZSI6ICJhbm9uIiwKICAgICJpc3MiOiAic3VwYWJhc2UtZGVtbyIsCiAgICAiaWF0IjogMTY0MTc2OTIwMCwKICAgICJleHAiOiAxNzk5NTM1NjAwCn0.dc_X5iR_VP_qT0zsiyj_I_OZ2T9FtRU2BBNWN8Bu4GE}"
 
-          # 1. 4.999.999 bytes: aceito
-          python3 -c "import sys; sys.stdout.buffer.write(b'%PDF-1.4\n' + b'a' * (4999999 - 9))" > /tmp/test_4999999.pdf
-          code_4999999=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+          # 1. 4.399.999 bytes: aceito
+          python3 -c "import sys; sys.stdout.buffer.write(b'%PDF-1.4\n' + b'a' * (4399999 - 9))" > /tmp/test_4399999.pdf
+          code_4399999=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
             -H "Authorization: Bearer $storage_key" \
             -H "Content-Type: application/pdf" \
-            --data-binary "@/tmp/test_4999999.pdf" \
-            "http://127.0.0.1:5000/object/documentos/bva_4999999.pdf")
-          rm -f /tmp/test_4999999.pdf
-          if [ "$code_4999999" != "200" ] && [ "$code_4999999" != "201" ]; then
-            echo "ERRO: 4.999.999 bytes deveria ser aceito, obtido HTTP $code_4999999"
+            --data-binary "@/tmp/test_4399999.pdf" \
+            "http://127.0.0.1:5000/object/documentos/bva_4399999.pdf")
+          rm -f /tmp/test_4399999.pdf
+          if [ "$code_4399999" != "200" ] && [ "$code_4399999" != "201" ]; then
+            echo "ERRO: 4.399.999 bytes deveria ser aceito, obtido HTTP $code_4399999"
             exit 1
           fi
 
-          # 2. 5.000.000 bytes: aceito
-          python3 -c "import sys; sys.stdout.buffer.write(b'%PDF-1.4\n' + b'a' * (5000000 - 9))" > /tmp/test_5000000.pdf
-          code_5000000=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+          # 2. 4.400.000 bytes: aceito
+          python3 -c "import sys; sys.stdout.buffer.write(b'%PDF-1.4\n' + b'a' * (4400000 - 9))" > /tmp/test_4400000.pdf
+          code_4400000=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
             -H "Authorization: Bearer $storage_key" \
             -H "Content-Type: application/pdf" \
-            --data-binary "@/tmp/test_5000000.pdf" \
-            "http://127.0.0.1:5000/object/documentos/bva_5000000.pdf")
-          rm -f /tmp/test_5000000.pdf
-          if [ "$code_5000000" != "200" ] && [ "$code_5000000" != "201" ]; then
-            echo "ERRO: 5.000.000 bytes deveria ser aceito, obtido HTTP $code_5000000"
+            --data-binary "@/tmp/test_4400000.pdf" \
+            "http://127.0.0.1:5000/object/documentos/bva_4400000.pdf")
+          rm -f /tmp/test_4400000.pdf
+          if [ "$code_4400000" != "200" ] && [ "$code_4400000" != "201" ]; then
+            echo "ERRO: 4.400.000 bytes deveria ser aceito, obtido HTTP $code_4400000"
             exit 1
           fi
 
-          # 3. 5.000.001 bytes: rejeitado com 413 (ou 400 Payload Too Large)
-          python3 -c "import sys; sys.stdout.buffer.write(b'%PDF-1.4\n' + b'a' * (5000001 - 9))" > /tmp/test_5000001.pdf
-          res_5000001=$(curl -s -w "\n%{http_code}" -X POST \
+          # 3. 4.400.001 bytes: rejeitado com 413 (ou 400 Payload Too Large)
+          python3 -c "import sys; sys.stdout.buffer.write(b'%PDF-1.4\n' + b'a' * (4400001 - 9))" > /tmp/test_4400001.pdf
+          res_4400001=$(curl -s -w "\n%{http_code}" -X POST \
             -H "Authorization: Bearer $storage_key" \
             -H "Content-Type: application/pdf" \
-            --data-binary "@/tmp/test_5000001.pdf" \
-            "http://127.0.0.1:5000/object/documentos/bva_5000001.pdf")
-          rm -f /tmp/test_5000001.pdf
-          code_5000001=$(echo "$res_5000001" | tail -n 1)
-          body_5000001=$(echo "$res_5000001" | sed '$d')
-          if [ "$code_5000001" != "413" ] && ! { [ "$code_5000001" = "400" ] && echo "$body_5000001" | grep -q "413"; }; then
-            echo "ERRO: 5.000.001 bytes deveria ser rejeitado com HTTP 413 (ou 400 Payload Too Large), obtido HTTP $code_5000001: $body_5000001"
+            --data-binary "@/tmp/test_4400001.pdf" \
+            "http://127.0.0.1:5000/object/documentos/bva_4400001.pdf")
+          rm -f /tmp/test_4400001.pdf
+          code_4400001=$(echo "$res_4400001" | tail -n 1)
+          body_4400001=$(echo "$res_4400001" | sed '$d')
+          if [ "$code_4400001" != "413" ] && ! { [ "$code_4400001" = "400" ] && echo "$body_4400001" | grep -q "413"; }; then
+            echo "ERRO: 4.400.001 bytes deveria ser rejeitado com HTTP 413 (ou 400 Payload Too Large), obtido HTTP $code_4400001: $body_4400001"
             exit 1
           fi
 
@@ -397,7 +397,7 @@ jobs:
 
           code_anon_read=$(curl -s -o /dev/null -w "%{http_code}" -X GET \
             -H "Authorization: Bearer $anon_key" \
-            "http://127.0.0.1:5000/object/documentos/bva_5000000.pdf")
+            "http://127.0.0.1:5000/object/documentos/bva_4400000.pdf")
           if [ "$code_anon_read" = "200" ]; then
             echo "ERRO: Leitura com chave anon não deve ser permitida, obtido HTTP $code_anon_read"
             exit 1

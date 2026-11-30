@@ -103,7 +103,7 @@ services:
       SERVICE_KEY: ${SUPABASE_SERVICE_KEY:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyAgCiAgICAicm9sZSI6ICJzZXJ2aWNlX3JvbGUiLAogICAgImlzcyI6ICJzdXBhYmFzZS1kZW1vIiwKICAgICJpYXQiOiAxNjQxNzY5MjAwLAogICAgImV4cCI6IDE3OTk1MzU2MDAKfQ.DaYlNEoUrrEn2Ig7tqibS-PHK5vgusbcbo7X36XVt4Q}
       STORAGE_BACKEND: file
       FILE_STORAGE_BACKEND_PATH: /var/lib/storage
-      FILE_SIZE_LIMIT: ${STORAGE_MAX_BYTES:-5000000}
+      FILE_SIZE_LIMIT: ${STORAGE_MAX_BYTES:-4400000}
       TENANT_ID: stub
       REGION: stub
       GLOBAL_S3_BUCKET: stub
@@ -130,7 +130,7 @@ services:
 
   # ---------------------------------------------------------------------------
   # Inicializador do Bucket de Documentos (executa uma vez e finaliza com sucesso)
-  # Cria o bucket privado `documentos` com teto de 5 MB e tipos PDF e JPEG.
+  # Cria o bucket privado `documentos` com teto de 4,4 MB (4.400.000 bytes) e tipos PDF e JPEG.
   # ---------------------------------------------------------------------------
   storage-init:
     image: curlimages/curl:8.23.0
@@ -142,7 +142,7 @@ services:
       STORAGE_URL: http://storage:5000
       SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_KEY:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyAgCiAgICAicm9sZSI6ICJzZXJ2aWNlX3JvbGUiLAogICAgImlzcyI6ICJzdXBhYmFzZS1kZW1vIiwKICAgICJpYXQiOiAxNjQxNzY5MjAwLAogICAgImV4cCI6IDE3OTk1MzU2MDAKfQ.DaYlNEoUrrEn2Ig7tqibS-PHK5vgusbcbo7X36XVt4Q}
       STORAGE_BUCKET: ${STORAGE_BUCKET:-documentos}
-      STORAGE_MAX_BYTES: ${STORAGE_MAX_BYTES:-5000000}
+      STORAGE_MAX_BYTES: ${STORAGE_MAX_BYTES:-4400000}
       STORAGE_ALLOWED_MIME: ${STORAGE_ALLOWED_MIME:-application/pdf,image/jpeg}
     volumes:
       - ./infra/storage/init-bucket.sh:/usr/local/bin/init-bucket.sh:ro
