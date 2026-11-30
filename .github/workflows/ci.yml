@@ -224,14 +224,77 @@ jobs:
             hadolint/hadolint:v2.15.1-alpine@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 \
             hadolint apps/api/Dockerfile apps/web/Dockerfile infra/emulators/Dockerfile seed/Dockerfile
 
+  seguranca-dependencias:
+    name: seguranca-dependencias
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+      - api-qualidade
+      - web-qualidade
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configurar uv e Python 3.12
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.1"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "apps/api/uv.lock"
+
+      - name: Auditar dependências Python da API com pip-audit
+        working-directory: apps/api
+        run: |
+          set -euo pipefail
+          uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o /tmp/api-reqs.txt
+          uvx pip-audit -r /tmp/api-reqs.txt --no-deps
+
+      - name: Configurar Node.js (versão sincronizada com apps/web/.nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: "apps/web/.nvmrc"
+          cache: "npm"
+          cache-dependency-path: "apps/web/package-lock.json"
+
+      - name: Auditar dependências Node.js do frontend com npm audit
+        working-directory: apps/web
+        run: npm audit --audit-level=high
+
+  seguranca-imagens:
+    name: seguranca-imagens
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+      - api-qualidade
+      - dockerfiles
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compilar imagem de produção da API
+        run: docker build --target prod -t habilita-api:prod-ci ./apps/api
+
+      - name: Varrer imagem de produção da API com Trivy (HIGH e CRITICAL corrigíveis)
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.58.2@sha256:665030f4d33a82c1e8d9d5e0453365842236723c1ee5cc3becca698268e66a56 \
+            image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress habilita-api:prod-ci
+
   compose-smoke:
     name: compose-smoke
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     needs:
       - api-qualidade
-      - web-qualidade
+      - web-build
       - seed-qualidade
+      - dockerfiles
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -468,6 +531,7 @@ jobs:
       - api-qualidade
       - dockerfiles
       - seed-qualidade
+      - seguranca-imagens
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -480,10 +544,10 @@ jobs:
       - name: Popular dados com seed
         run: docker compose --profile seed run --rm seed
 
-      - name: Executar testes da API com pytest contra os emuladores
+      - name: Executar testes da API com pytest e cobertura mínima (>= 60%)
         run: |
           set -euo pipefail
-          docker compose exec -T api pytest tests -v
+          docker compose exec -T api pytest tests -v --cov=habilita --cov-report=term --cov-fail-under=60
 
       - name: Exibir diagnóstico em caso de falha
         if: failure()
@@ -510,6 +574,8 @@ jobs:
       - web-qualidade
       - web-build
       - dockerfiles
+      - seguranca-dependencias
+      - seguranca-imagens
       - compose-smoke
       - seed-qualidade
     steps:
