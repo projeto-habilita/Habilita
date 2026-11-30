@@ -31,6 +31,7 @@ from habilita.armazenamento.supabase import NoRedirectHandler, SupabaseArmazenam
 from habilita.cadastros.repositorio import CadastrosRepositorio
 from habilita.cadastros.schemas import NovaTerceirizada
 from habilita.comum.auth import extrair_usuario
+from habilita.comum.erros import AppException
 from habilita.main import app
 from habilita.trabalhadores.repositorio import TrabalhadoresRepositorio
 from habilita.trabalhadores.schemas import ArquivoMetadados
@@ -48,6 +49,7 @@ def _configurar_ambiente_prod(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "prod")
     monkeypatch.setenv("CPF_HMAC_KEY", "chave-secreta-producao-para-teste-5678")
     monkeypatch.setenv("SUPABASE_SERVICE_KEY", "chave-service-prod-ficticia-nao-demo")
+    monkeypatch.setenv("JOB_TOKEN", "teste-job-token-producao-0000")
     monkeypatch.setenv("CORS_ORIGINS", "https://habilita.web.app")
 
 
@@ -536,17 +538,10 @@ def test_content_type_incorreto_rejeitado_sem_stack_trace(
 
 
 # -----------------------------------------------------------------------------
-# Regressões rastreadas para defeitos abertos #112 e #114
+# Regressões dos defeitos #112 e #114 (corrigidos em #118 e #136)
 # -----------------------------------------------------------------------------
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Defeito #112: TrabalhadoresRepositorio.criar_documento engole ArmazenamentoError "
-        "quando app_env == 'local' e grava metadado órfão no Firestore/memória."
-    ),
-)
 def test_regressao_112_criar_documento_nao_engole_armazenamento_error_nem_grava_orfao() -> None:
-    """Falha no Storage ao salvar arquivo deve abortar sem persistir metadado órfão (#112)."""
+    """Falha no Storage ao salvar arquivo propaga 503 sem persistir metadado órfão (#112)."""
     mock_db = MagicMock()
     mock_tenant_doc = MagicMock()
     mock_db.collection.return_value.document.return_value = mock_tenant_doc
@@ -557,7 +552,7 @@ def test_regressao_112_criar_documento_nao_engole_armazenamento_error_nem_grava_
     repo = TrabalhadoresRepositorio(tenant_id=TNT_ALFA, db=mock_db, storage=mock_storage)
     meta = ArquivoMetadados(contentType="application/pdf", tamanhoBytes=12, sha256="a" * 64)
 
-    with pytest.raises(ArmazenamentoError):
+    with pytest.raises(AppException) as exc_info:
         repo.criar_documento(
             trabalhador_id=TRB_ALFA_1,
             tipo_documento_id="tip_aso",
@@ -567,16 +562,11 @@ def test_regressao_112_criar_documento_nao_engole_armazenamento_error_nem_grava_
             conteudo=b"%PDF-1.4 ok",
         )
 
+    assert exc_info.value.status_code == 503
+    mock_db.batch.return_value.commit.assert_not_called()
     mock_tenant_doc.collection.return_value.document.return_value.set.assert_not_called()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Defeito #114: comum/auth.py expõe mensagem crua da exceção do Firebase Admin SDK "
-        "no campo 'detail' do HTTP 401 Problem Details."
-    ),
-)
 def test_regressao_114_auth_401_nao_expoe_mensagem_crua_de_excecao_firebase(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,

@@ -136,9 +136,31 @@ class _FakeDocument:
         atual.update(data)
 
 
+class _FakeWriteBatch:
+    def __init__(self) -> None:
+        self._ops: list[tuple[str, _FakeDocument, dict[str, Any]]] = []
+
+    def set(self, ref: _FakeDocument, data: dict[str, Any]) -> None:
+        self._ops.append(("set", ref, dict(data)))
+
+    def update(self, ref: _FakeDocument, data: dict[str, Any]) -> None:
+        self._ops.append(("update", ref, dict(data)))
+
+    def commit(self) -> None:
+        for op, ref, data in self._ops:
+            if op == "set":
+                ref.set(data)
+            else:
+                ref.update(data)
+        self._ops.clear()
+
+
 class _FakeFirestoreDB:
     def __init__(self) -> None:
         self.store: dict[str, dict[str, Any]] = {}
+
+    def batch(self) -> _FakeWriteBatch:
+        return _FakeWriteBatch()
 
     def collection(self, name: str) -> _FakeCollection:
         return _FakeCollection(self.store, name)
@@ -175,6 +197,7 @@ def _ativar_env_prod(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "prod")
     monkeypatch.setenv("CPF_HMAC_KEY", "chave-hmac-qa11-producao-segura-32")
     monkeypatch.setenv("SUPABASE_SERVICE_KEY", "chave-servico-qa11-producao-valida")
+    monkeypatch.setenv("JOB_TOKEN", "teste-job-token-producao-0000")
     monkeypatch.setenv("CORS_ORIGINS", "https://habilita.exemplo.com.br")
 
 
@@ -776,7 +799,7 @@ def test_qa11_trabalhadores_repositorio_download_e_erros_producao(
 
     storage_mock.salvar.side_effect = ArmazenamentoError("falha upload prod")
     meta = ArquivoMetadados(contentType="application/pdf", tamanhoBytes=10, sha256="a" * 64)
-    with pytest.raises(ArmazenamentoError):
+    with pytest.raises(AppException) as exc_upload_prod:
         repo_prod.criar_documento(
             trabalhador_id="trb_p1",
             tipo_documento_id="tip_aso",
@@ -785,6 +808,7 @@ def test_qa11_trabalhadores_repositorio_download_e_erros_producao(
             arquivo_meta=meta,
             conteudo=PDF_FICTICIO,
         )
+    assert exc_upload_prod.value.status_code == 503
 
     # Simula perda de db após construção para cobrir guards != "local"
     repo_prod.db = None

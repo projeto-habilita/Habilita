@@ -1,8 +1,8 @@
 """Especificação executável das Jornadas J4 e J5 ([QA-14] #89 e [QA-15] #90).
 
-Todos os cenários estão marcados com `@pytest.mark.xfail(strict=True, ...)`
-pois aguardam a implementação das rotas da Semana 4:
-- J4 / [QA-14] #89: POST /internal/jobs/recalculo-vencimentos (H15 / ADR 0007 / ADR 0010)
+Cenários de J4 (`[QA-14]`) validam a rota entregue no #118; os cenários de J5 (`[QA-15]`)
+seguem com `@pytest.mark.xfail(strict=True, ...)` aguardando entrega de `/liberacoes/consultas`:
+- J4 / [QA-14] #89: POST /internal/jobs/recalculo-vencimentos (ativa após #118)
 - J5 / [QA-15] #90: POST /liberacoes/consultas (H04 / ADR 0008 / RN-11)
 """
 
@@ -37,11 +37,6 @@ def _gerar_cpf_ficticio(semente: int) -> str:
 # =============================================================================
 # [QA-14] #89 — Job diário de recálculo de vencimentos e alertas (J4 / H15)
 # =============================================================================
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Rota POST /internal/jobs/recalculo-vencimentos (J4 / H15) ainda não implementada.",
-)
 def test_qa14_job_recalculo_exige_autenticacao_segredo_interno(
     client: TestClient,
     headers_admin_alfa: dict[str, str],
@@ -75,11 +70,6 @@ def test_qa14_job_recalculo_exige_autenticacao_segredo_interno(
     assert "application/problem+json" in resp_firebase.headers.get("content-type", "")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Rota POST /internal/jobs/recalculo-vencimentos (J4 / H15) ainda não implementada.",
-)
 def test_qa14_job_recalculo_multiplas_execucoes_mesmo_dia_nao_duplica_alertas(
     client: TestClient,
     headers_admin_alfa: dict[str, str],

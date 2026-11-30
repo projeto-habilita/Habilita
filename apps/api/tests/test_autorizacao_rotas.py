@@ -8,8 +8,9 @@ Cobre todas as 29 operações (25 caminhos) do `openapi.yaml` em 4 eixos:
 4. Acesso cross-tenant (`tnt_beta` <-> `tnt_alfa`) e cross-terceirizada
    (`ter_alfa_2` <-> `ter_alfa_1`) -> 404 (anti-enumeração conforme ADR 0002).
 
-Suporta execução pós-deploy (`[QA-08]`) via variável `HABILITA_BASE_URL` (usando
-`httpx.Client`) e usa `TestClient(app)` por padrão em ambiente local/CI.
+Suporta execução pós-deploy no Render (`[QA-08]`) via variável `HABILITA_BASE_URL` (usando
+`httpx.Client` apenas em rotas `GET` seguras, exigindo tokens reais `HABILITA_TOKEN_*`)
+e usa `TestClient(app)` por padrão em ambiente local/CI.
 """
 
 from __future__ import annotations
@@ -286,7 +287,7 @@ ROTAS_OPENAPI_AUTH: tuple[EspecificacaoRotaAuth, ...] = (
         "/alertas",
         "listarAlertas",
         ("admin_contratante", "analista_sst"),
-        False,
+        True,
         "/alertas",
     ),
     EspecificacaoRotaAuth(
@@ -294,7 +295,7 @@ ROTAS_OPENAPI_AUTH: tuple[EspecificacaoRotaAuth, ...] = (
         "/alertas/{alertaId}/leitura",
         "marcarAlertaLido",
         ("admin_contratante", "analista_sst"),
-        False,
+        True,
         "/alertas/alr_ficticio_1/leitura",
     ),
     EspecificacaoRotaAuth(
@@ -329,7 +330,7 @@ ROTAS_OPENAPI_AUTH: tuple[EspecificacaoRotaAuth, ...] = (
         "/internal/jobs/recalculo-vencimentos",
         "executarRecalculoVencimentos",
         ("job-agendado",),
-        False,
+        True,
         "/internal/jobs/recalculo-vencimentos",
         json_valido={"dataReferencia": "2026-11-26"},
     ),
@@ -349,6 +350,20 @@ DIVERGENCIAS_X_PAPEIS_IMPLEMENTADAS: dict[tuple[str, str], str] = {
 }
 
 
+def _modo_remoto_ativo() -> bool:
+    """Indica se a suíte está apontando para API externa via `HABILITA_BASE_URL`."""
+    return bool(os.getenv("HABILITA_BASE_URL", "").strip())
+
+
+def _pular_se_mutavel_em_modo_remoto(spec: EspecificacaoRotaAuth) -> None:
+    """Garante modo somente leitura contra ambientes remotos, pulando operações mutáveis."""
+    if _modo_remoto_ativo() and spec.metodo != "GET":
+        pytest.skip(
+            f"Operação mutável {spec.metodo} {spec.caminho_template} "
+            "bloqueada em modo remoto (HABILITA_BASE_URL)."
+        )
+
+
 @pytest.fixture
 def cliente_http() -> Generator[TestClient | httpx.Client, None, None]:
     """Usa `httpx.Client` com `HABILITA_BASE_URL` ([QA-08]) ou `TestClient` por padrão."""
@@ -366,20 +381,31 @@ def _headers_para_papel(
     tenant_id: str = TNT_ALFA,
     terc_id: str | None = None,
 ) -> dict[str, str]:
-    """Obtém cabeçalho Bearer por papel (suportando tokens reais via env para `[QA-08]`)."""
-    if os.getenv("HABILITA_BASE_URL", "").strip():
-        mapa_env = {
-            ("admin_contratante", TNT_ALFA): "HABILITA_TOKEN_ADMIN",
-            ("analista_sst", TNT_ALFA): "HABILITA_TOKEN_ANALISTA",
-            ("terceirizada", TNT_ALFA): "HABILITA_TOKEN_TERCEIRIZADA",
-            ("porteiro", TNT_ALFA): "HABILITA_TOKEN_PORTEIRO",
-            ("admin_contratante", TNT_BETA): "HABILITA_TOKEN_ADMIN_B",
-            ("analista_sst", TNT_BETA): "HABILITA_TOKEN_ANALISTA_B",
-            ("terceirizada", TNT_BETA): "HABILITA_TOKEN_TERCEIRIZADA_B",
+    """Obtém cabeçalho Bearer por papel (exige `HABILITA_TOKEN_*` real com `HABILITA_BASE_URL`)."""
+    if _modo_remoto_ativo():
+        mapa_env: dict[tuple[str, str, str | None], str] = {
+            ("admin_contratante", TNT_ALFA, None): "HABILITA_TOKEN_ADMIN",
+            ("analista_sst", TNT_ALFA, None): "HABILITA_TOKEN_ANALISTA",
+            ("terceirizada", TNT_ALFA, None): "HABILITA_TOKEN_TERCEIRIZADA",
+            ("terceirizada", TNT_ALFA, TER_ALFA_1): "HABILITA_TOKEN_TERCEIRIZADA",
+            ("terceirizada", TNT_ALFA, "ter_alfa_2"): "HABILITA_TOKEN_TERCEIRIZADA_2",
+            ("porteiro", TNT_ALFA, None): "HABILITA_TOKEN_PORTEIRO",
+            ("admin_contratante", TNT_BETA, None): "HABILITA_TOKEN_ADMIN_B",
+            ("analista_sst", TNT_BETA, None): "HABILITA_TOKEN_ANALISTA_B",
+            ("terceirizada", TNT_BETA, None): "HABILITA_TOKEN_TERCEIRIZADA_B",
         }
-        token_env = os.getenv(mapa_env.get((papel, tenant_id), ""), "").strip()
-        if token_env:
-            return {"Authorization": f"Bearer {token_env}"}
+        nome_var = (
+            mapa_env.get((papel, tenant_id, terc_id))
+            or mapa_env.get((papel, tenant_id, None))
+            or f"HABILITA_TOKEN_{papel.upper()}"
+        )
+        token_env = os.getenv(nome_var, "").strip()
+        if not token_env:
+            pytest.fail(
+                f"HABILITA_BASE_URL definido exige variável de ambiente real '{nome_var}'; "
+                "fallback para token simulado proibido em modo remoto."
+            )
+        return {"Authorization": f"Bearer {token_env}"}
 
     terc_padrao = TER_ALFA_1 if papel == "terceirizada" and tenant_id == TNT_ALFA else None
     terc_final = terc_id or terc_padrao
@@ -464,6 +490,7 @@ def test_eixo1_sem_token_retorna_401_ou_200_publico(
     spec: EspecificacaoRotaAuth,
 ) -> None:
     """Sem Authorization: rotas públicas retornam 200 e protegidas retornam 401 Problem Details."""
+    _pular_se_mutavel_em_modo_remoto(spec)
     resp = _enviar_requisicao(cliente_http, spec, headers={})
     if "publico" in spec.papeis_permitidos:
         assert resp.status_code == 200
@@ -520,6 +547,7 @@ def test_eixo2_token_invalido_ou_expirado_retorna_401(
     headers_invalidos: dict[str, str],
 ) -> None:
     """Tokens inválidos, malformados ou expirados retornam 401 Problem Details."""
+    _pular_se_mutavel_em_modo_remoto(spec)
     resp = _enviar_requisicao(cliente_http, spec, headers=headers_invalidos)
     _assert_erro_problem_details(resp, 401)
 
@@ -577,15 +605,12 @@ def test_eixo3_perfil_nao_autorizado_retorna_403(
     status_esperado: int,
 ) -> None:
     """Todo perfil fora de `x-papeis` deve receber 403 (ou 401 no job interno) Problem Details."""
+    _pular_se_mutavel_em_modo_remoto(spec)
     headers = _headers_para_papel(papel_negado, tenant_id=TNT_ALFA)
     resp = _enviar_requisicao(cliente_http, spec, headers=headers)
     _assert_erro_problem_details(resp, status_esperado)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Rota interna POST /internal/jobs/recalculo-vencimentos ainda não implementada.",
-)
 @pytest.mark.parametrize(
     "headers_job",
     [
@@ -601,6 +626,7 @@ def test_eixo3_job_interno_segredo_ausente_ou_invalido_retorna_401(
 ) -> None:
     """Job interno exige `JOB_TOKEN` válido e retorna 401 Problem Details para segredo inválido."""
     spec = next(s for s in ROTAS_OPENAPI_AUTH if s.operation_id == "executarRecalculoVencimentos")
+    _pular_se_mutavel_em_modo_remoto(spec)
     resp = _enviar_requisicao(cliente_http, spec, headers=headers_job)
     _assert_erro_problem_details(resp, 401)
 
@@ -681,17 +707,7 @@ def _espec_por_id(op_id: str) -> EspecificacaoRotaAuth:
                 reason="Rota J4 GET /contratos/{contratoId}/conformidade ainda não implementada.",
             ),
         ),
-        pytest.param(
-            "marcarAlertaLido",
-            "admin_contratante",
-            TNT_BETA,
-            "/alertas/alr_alfa_1/leitura",
-            None,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="Rota J4 POST /alertas/{alertaId}/leitura ainda não implementada.",
-            ),
-        ),
+        ("marcarAlertaLido", "admin_contratante", TNT_BETA, "/alertas/alr_alfa_1/leitura", None),
     ],
     ids=lambda val: str(val) if isinstance(val, str) else None,
 )
@@ -705,6 +721,7 @@ def test_eixo4_acesso_cross_tenant_retorna_404_anti_enumeracao(
 ) -> None:
     """Usuário de `contratante_b` acessando recurso de `contratante_a` (e vice-versa) recebe 404."""
     spec = _espec_por_id(op_id)
+    _pular_se_mutavel_em_modo_remoto(spec)
     headers = _headers_para_papel(papel, tenant_id=tenant_atacante, terc_id=terc_atacante)
     resp = _enviar_requisicao(cliente_http, spec, headers=headers, caminho_override=caminho_alvo)
     _assert_erro_problem_details(resp, 404, exigir_rota_implementada=not spec.implementada)
@@ -740,6 +757,7 @@ def test_eixo4_acesso_cross_terceirizada_retorna_404_anti_enumeracao(
 ) -> None:
     """Terceirizada B acessando recurso de Terceirizada A (mesmo tenant) recebe 404."""
     spec = _espec_por_id(op_id)
+    _pular_se_mutavel_em_modo_remoto(spec)
     headers = _headers_para_papel("terceirizada", tenant_id=TNT_ALFA, terc_id=terc_atacante)
     resp = _enviar_requisicao(cliente_http, spec, headers=headers, caminho_override=caminho_alvo)
     _assert_erro_problem_details(resp, 404, exigir_rota_implementada=not spec.implementada)
@@ -771,3 +789,28 @@ def test_eixo4_listagens_isoladas_por_tenant_e_terceirizada(
     resp_trbs_terc2 = cliente_http.get("/trabalhadores", headers=headers_terc2)
     assert resp_trbs_terc2.status_code == 200
     assert all(t["terceirizadaId"] == "ter_alfa_2" for t in resp_trbs_terc2.json()["itens"])
+
+
+def test_modo_remoto_exige_token_real_e_bloqueia_mutacoes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Com HABILITA_BASE_URL ativo, falta de token falha e métodos mutáveis são bloqueados."""
+    monkeypatch.setenv("HABILITA_BASE_URL", "https://habilita-api.onrender.com")
+    monkeypatch.delenv("HABILITA_TOKEN_ADMIN", raising=False)
+
+    with pytest.raises(BaseException) as exc_token:
+        _headers_para_papel("admin_contratante", tenant_id=TNT_ALFA)
+    assert type(exc_token.value).__name__ == "Failed"
+
+    monkeypatch.setenv("HABILITA_TOKEN_ADMIN", "token-real-somente-teste")
+    assert _headers_para_papel("admin_contratante", tenant_id=TNT_ALFA) == {
+        "Authorization": "Bearer token-real-somente-teste"
+    }
+
+    spec_post = _espec_por_id("criarTrabalhador")
+    with pytest.raises(BaseException) as exc_mutavel:
+        _pular_se_mutavel_em_modo_remoto(spec_post)
+    assert type(exc_mutavel.value).__name__ == "Skipped"
+
+    spec_get = _espec_por_id("listarTrabalhadores")
+    _pular_se_mutavel_em_modo_remoto(spec_get)
