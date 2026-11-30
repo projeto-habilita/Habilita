@@ -29,6 +29,8 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main')
     steps:
@@ -88,6 +90,40 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: vercel pull --yes --environment=production --token="${VERCEL_TOKEN}"
+
+      - name: Exigir APP_ENV=prod na configuração da Vercel
+        working-directory: /tmp/habilita-api-deploy
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - << 'EOF'
+          from pathlib import Path
+          import sys
+
+          env_file = Path(".vercel/.env.production.local")
+          if not env_file.is_file():
+              print("::error::Arquivo .vercel/.env.production.local não foi gerado pelo vercel pull.")
+              sys.exit(1)
+
+          app_env = None
+          for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+              line = raw_line.strip()
+              if not line or line.startswith("#") or "=" not in line:
+                  continue
+              key, value = line.split("=", 1)
+              if key.strip() == "APP_ENV":
+                  app_env = value.strip().strip('"').strip("'")
+                  break
+
+          if app_env != "prod":
+              print(
+                  f"::error::APP_ENV obrigatório como 'prod' na Vercel (encontrado: {app_env!r}). "
+                  "Deploy abortado para evitar subir a API em modo local/demo."
+              )
+              sys.exit(1)
+
+          print("Configuração validada: APP_ENV=prod confirmado na Vercel.")
+          EOF
 
       - name: Compilar artefatos serverless (vercel build --prod)
         working-directory: /tmp/habilita-api-deploy
