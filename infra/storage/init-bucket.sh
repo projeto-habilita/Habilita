@@ -7,7 +7,7 @@ set -eu
 URL="${STORAGE_URL:-http://storage:5000}"
 KEY="${SUPABASE_SERVICE_KEY:-${STORAGE_SERVICE_KEY:-}}"
 BUCKET="${STORAGE_BUCKET:-documentos}"
-MAX_BYTES="${STORAGE_MAX_BYTES:-5000000}"
+MAX_BYTES="${STORAGE_MAX_BYTES:-4400000}"
 MIME_TYPES="${STORAGE_ALLOWED_MIME:-application/pdf,image/jpeg}"
 
 # Formata a lista separada por vírgula em array JSON: ["application/pdf","image/jpeg"]

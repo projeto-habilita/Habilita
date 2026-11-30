@@ -2,7 +2,8 @@
 
 Conforme o contrato OpenAPI e ADR 0002/0006/0008:
 - Validação estrita de papéis e tenant.
-- Upload de documentos com validação por assinatura de bytes (PDF e JPEG até 5.000.000 bytes).
+- Upload de documentos com validação por assinatura de bytes (PDF e JPEG até 4.400.000 bytes;
+  margem para o teto de 4,5 MB da Vercel Hobby).
 - Limite excedido retorna 413; tipo inválido retorna 415.
 - Fila de revisão de documentos (aprovação e rejeição com motivo mínimo de 10 caracteres).
 - Transições de revisão permitidas apenas para documentos com status PENDENTE (409 em conflito).
@@ -43,7 +44,7 @@ from habilita.trabalhadores.schemas import (
 
 router = APIRouter()
 
-MAX_UPLOAD_BYTES = 5_000_000
+MAX_UPLOAD_BYTES = 4_400_000
 
 
 def obter_repositorio(

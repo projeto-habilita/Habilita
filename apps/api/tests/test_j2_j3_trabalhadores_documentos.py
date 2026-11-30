@@ -5,7 +5,7 @@ Cobre:
 - H02.CA2: Alocação de trabalhador em contrato existente
 - H02.CA3: Upload de PDF válido com assinatura de bytes e metadados
 - H02.CA4: Upload rejeita tipo de mídia não suportado com 415
-- H02.CA5: Upload acima de 5.000.000 bytes rejeitado com 413
+- H02.CA5: Upload acima de 4.400.000 bytes rejeitado com 413
 - H02.CA6: CPF com dígitos verificadores inválidos rejeitado com 400
 - H02.CA7: Tentativa de cadastrar CPF duplicado no mesmo tenant retorna 409
 - H02.CA8: Alocação em contrato inexistente retorna 404
@@ -152,12 +152,12 @@ def test_h02_ca4_upload_rejeita_arquivo_invalido_sem_assinatura_magica_retorna_4
     assert resp.json().get("status") == 415
 
 
-def test_h02_ca5_upload_excede_5mb_retorna_413(
+def test_h02_ca5_upload_excede_4_4mb_retorna_413(
     client: TestClient,
     headers_terceirizada_1_alfa: dict[str, str],
 ) -> None:
-    """Arquivo com mais de 5.000.000 bytes é rejeitado com HTTP 413 Payload Too Large."""
-    conteudo_gigante = b"%PDF" + b"0" * 5_000_001
+    """Arquivo com mais de 4.400.000 bytes é rejeitado com HTTP 413 Payload Too Large."""
+    conteudo_gigante = b"%PDF" + b"0" * 4_400_001
     arquivos = {"arquivo": ("laudo_pesado.pdf", io.BytesIO(conteudo_gigante), "application/pdf")}
     dados = {
         "tipoDocumentoId": "tip_aso",

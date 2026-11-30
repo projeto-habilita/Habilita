@@ -88,7 +88,7 @@ class ArquivoMetadados(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     contentType: Literal["application/pdf", "image/jpeg"]
-    tamanhoBytes: int = Field(ge=1, le=5000000)
+    tamanhoBytes: int = Field(ge=1, le=4400000)
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 

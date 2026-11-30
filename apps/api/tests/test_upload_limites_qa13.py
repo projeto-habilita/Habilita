@@ -86,9 +86,9 @@ def _validar_rfc9457(resp: httpx.Response, status_esperado: int) -> dict[str, An
 @pytest.mark.parametrize(
     "tamanho_bytes",
     [
-        pytest.param(4_900_000, id="pdf_4_9MB"),
-        pytest.param(4_999_999, id="pdf_4_999_999B"),
-        pytest.param(5_000_000, id="pdf_5_0MB_exato"),
+        pytest.param(4_300_000, id="pdf_4_3MB"),
+        pytest.param(4_399_999, id="pdf_4_399_999B"),
+        pytest.param(4_400_000, id="pdf_4_4MB_exato"),
     ],
 )
 def test_qa13_upload_pdf_dentro_do_limite_retorna_201(
@@ -97,7 +97,7 @@ def test_qa13_upload_pdf_dentro_do_limite_retorna_201(
     headers_terceirizada_1_alfa: dict[str, str],
     tamanho_bytes: int,
 ) -> None:
-    """BVA inferior/exato (4,9 MB, 4.999.999 B e 5.000.000 B): PDF aceito com HTTP 201."""
+    """BVA inferior/exato (4,3 MB, 4.399.999 B e 4.400.000 B): PDF aceito com HTTP 201."""
     trb_id = _criar_trabalhador_ficticio(client, headers_admin_alfa, tamanho_bytes % 10000 + 1)
     conteudo = _construir_pdf_exato(tamanho_bytes)
     assert len(conteudo) == tamanho_bytes
@@ -119,9 +119,9 @@ def test_qa13_upload_pdf_dentro_do_limite_retorna_201(
 @pytest.mark.parametrize(
     "tamanho_bytes",
     [
-        pytest.param(4_900_000, id="jpg_4_9MB"),
-        pytest.param(4_999_999, id="jpg_4_999_999B"),
-        pytest.param(5_000_000, id="jpg_5_0MB_exato"),
+        pytest.param(4_300_000, id="jpg_4_3MB"),
+        pytest.param(4_399_999, id="jpg_4_399_999B"),
+        pytest.param(4_400_000, id="jpg_4_4MB_exato"),
     ],
 )
 def test_qa13_upload_jpeg_dentro_do_limite_retorna_201(
@@ -130,7 +130,7 @@ def test_qa13_upload_jpeg_dentro_do_limite_retorna_201(
     headers_terceirizada_1_alfa: dict[str, str],
     tamanho_bytes: int,
 ) -> None:
-    """BVA inferior/exato: JPEG de 4,9 MB, 4.999.999 B e 5.000.000 B aceito com HTTP 201."""
+    """BVA inferior/exato: JPEG de 4,3 MB, 4.399.999 B e 4.400.000 B aceito com HTTP 201."""
     trb_id = _criar_trabalhador_ficticio(client, headers_admin_alfa, tamanho_bytes % 10000 + 20)
     conteudo = _construir_jpeg_exato(tamanho_bytes)
     assert len(conteudo) == tamanho_bytes
@@ -151,10 +151,10 @@ def test_qa13_upload_jpeg_dentro_do_limite_retorna_201(
 @pytest.mark.parametrize(
     ("formato", "tamanho_bytes"),
     [
-        pytest.param("pdf", 5_000_001, id="pdf_5_000_001B"),
-        pytest.param("pdf", 5_100_000, id="pdf_5_1MB"),
-        pytest.param("jpg", 5_000_001, id="jpg_5_000_001B"),
-        pytest.param("jpg", 5_100_000, id="jpg_5_1MB"),
+        pytest.param("pdf", 4_400_001, id="pdf_4_400_001B"),
+        pytest.param("pdf", 4_500_000, id="pdf_4_5MB"),
+        pytest.param("jpg", 4_400_001, id="jpg_4_400_001B"),
+        pytest.param("jpg", 4_500_000, id="jpg_4_5MB"),
     ],
 )
 def test_qa13_upload_acima_do_limite_retorna_413_rfc9457(
@@ -164,7 +164,7 @@ def test_qa13_upload_acima_do_limite_retorna_413_rfc9457(
     formato: str,
     tamanho_bytes: int,
 ) -> None:
-    """BVA superior (5.000.001 B e 5,1 MB): excedente rejeitado com 413 Problem Details."""
+    """BVA superior (4.400.001 B e 4,5 MB): excedente rejeitado com 413 Problem Details."""
     semente = (tamanho_bytes % 10000) + (100 if formato == "pdf" else 200)
     trb_id = _criar_trabalhador_ficticio(client, headers_admin_alfa, semente)
     if formato == "pdf":
@@ -181,7 +181,7 @@ def test_qa13_upload_acima_do_limite_retorna_413_rfc9457(
         headers=headers_terceirizada_1_alfa,
     )
     corpo = _validar_rfc9457(resp, 413)
-    assert "5000000" in corpo["detail"]
+    assert "4400000" in corpo["detail"]
 
 
 @pytest.mark.parametrize(
@@ -290,10 +290,10 @@ def test_qa13_excesso_de_tamanho_com_assinatura_invalida_retorna_413(
     headers_admin_alfa: dict[str, str],
     headers_terceirizada_1_alfa: dict[str, str],
 ) -> None:
-    """Arquivo > 5.000.000 bytes com assinatura MZ é barrado por tamanho (413) antes do MIME."""
+    """Arquivo > 4.400.000 bytes com assinatura MZ é barrado por tamanho (413) antes do MIME."""
     trb_id = _criar_trabalhador_ficticio(client, headers_admin_alfa, 950)
-    conteudo = b"MZ\x90\x00" + b"\x00" * 4_999_997
-    assert len(conteudo) == 5_000_001
+    conteudo = b"MZ\x90\x00" + b"\x00" * 4_399_997
+    assert len(conteudo) == 4_400_001
 
     resp = client.post(
         f"/trabalhadores/{trb_id}/documentos",
