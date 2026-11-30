@@ -475,7 +475,7 @@ def _casos_eixo1_sem_token() -> list[Any]:
                 pytest.mark.xfail(
                     strict=True,
                     reason=(
-                        f"Rota J4/J5/Interno {spec.metodo} {spec.caminho_template} "
+                        f"Rota J4/Auditoria {spec.metodo} {spec.caminho_template} "
                         "ainda não implementada."
                     ),
                 )
@@ -524,7 +524,7 @@ def _casos_eixo2_token_invalido() -> list[Any]:
                     pytest.mark.xfail(
                         strict=True,
                         reason=(
-                            f"Rota J4/J5/Interno {spec.metodo} {spec.caminho_template} "
+                            f"Rota J4/Auditoria {spec.metodo} {spec.caminho_template} "
                             "ainda não implementada."
                         ),
                     )
@@ -570,7 +570,7 @@ def _casos_eixo3_perfil_nao_autorizado() -> list[Any]:
                     pytest.mark.xfail(
                         strict=True,
                         reason=(
-                            f"Rota J4/J5/Interno {spec.metodo} {spec.caminho_template} "
+                            f"Rota J4/Auditoria {spec.metodo} {spec.caminho_template} "
                             "ainda não implementada."
                         ),
                     )

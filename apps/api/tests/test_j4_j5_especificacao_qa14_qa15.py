@@ -1,9 +1,8 @@
 """Especificação executável das Jornadas J4 e J5 ([QA-14] #89 e [QA-15] #90).
 
-Cenários de J4 (`[QA-14]`) validam a rota entregue no #118; os cenários de J5 (`[QA-15]`)
-seguem com `@pytest.mark.xfail(strict=True, ...)` aguardando entrega de `/liberacoes/consultas`:
-- J4 / [QA-14] #89: POST /internal/jobs/recalculo-vencimentos (ativa após #118)
-- J5 / [QA-15] #90: POST /liberacoes/consultas (H04 / ADR 0008 / RN-11)
+Todos os cenários estão ativos e validam as rotas já entregues na `main`:
+- J4 / [QA-14] #89: POST /internal/jobs/recalculo-vencimentos (entregue no #118)
+- J5 / [QA-15] #90: POST /liberacoes/consultas (entregue no #137; H04 / ADR 0008 / RN-11)
 """
 
 from __future__ import annotations

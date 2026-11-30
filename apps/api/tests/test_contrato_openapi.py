@@ -8,8 +8,8 @@ Valida:
   estruturas de resposta dos endpoints implementados.
 - Conformidade estrita RFC 9457 (`application/problem+json` com `type`, `title`,
   `status`, `detail`, `instance` e cabeçalho `X-Request-Id`) em erros 4xx e 5xx.
-- Rotas J4/J5/Auditoria/Interno ainda ausentes e divergências de contrato conhecidas
-  marcadas com `@pytest.mark.xfail(strict=True, reason="...")`.
+- Rotas J4 (conformidade/painel) e Auditoria ainda ausentes (3/29 operações) e
+  divergências de contrato conhecidas marcadas com `@pytest.mark.xfail(strict=True, reason="...")`.
 """
 
 from __future__ import annotations
@@ -488,7 +488,7 @@ def test_rotas_implementadas_expostas_no_openapi_json(
     client: TestClient,
     operacao: OperacaoOpenAPI,
 ) -> None:
-    """Cada operação J1-J3 implementada deve constar em `/openapi.json` com método e 2xx."""
+    """Cada operação implementada (26/29) deve constar em `/openapi.json` com método e 2xx."""
     schema = client.get("/openapi.json").json()
     paths_normalizados = {_normalizar_caminho(p): p for p in schema["paths"]}
     chave_norm = _normalizar_caminho(operacao.caminho)
@@ -514,14 +514,15 @@ def test_rotas_implementadas_expostas_no_openapi_json(
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "Rotas J4/J5/Auditoria/Interno do contrato OpenAPI ainda não implementadas nesta branch."
+        "Rotas J4 (conformidade/painel) e Auditoria (3/29) do contrato OpenAPI "
+        "ainda não implementadas nesta branch."
     ),
 )
 def test_rotas_j4_j5_ausentes_no_openapi_json(
     client: TestClient,
     operacao: OperacaoOpenAPI,
 ) -> None:
-    """Operações J4/J5/Auditoria/Interno deverão constar no `/openapi.json` ao serem entregues."""
+    """Operações J4 (conformidade/painel) e Auditoria deverão constar no `/openapi.json`."""
     schema = client.get("/openapi.json").json()
     paths_normalizados = {_normalizar_caminho(p): p for p in schema["paths"]}
     chave_norm = _normalizar_caminho(operacao.caminho)
