@@ -1,18 +1,13 @@
 import { Fragment, useEffect, useId, useState } from 'react'
 import { getIdToken } from 'firebase/auth'
+import { eTrabalhador, type Trabalhador } from '../lib/cadastroTrabalhador'
+import { podeEditarJ2 } from '../lib/j2'
+import { CadastroTrabalhador } from './CadastroTrabalhador'
 import { ErrorState } from './ErrorState'
 import { LoadingState } from './LoadingState'
-import { SemaforoTrabalhador } from './SemaforoTrabalhador'
+import { DetalheTrabalhador } from './DetalheTrabalhador'
 import type { SessaoAutenticada } from './LoginPanel'
 import './TrabalhadoresPanel.css'
-
-type Trabalhador = {
-  id: string
-  terceirizadaId: string
-  nome: string
-  cpfMascarado: string
-  ativo: boolean
-}
 
 type PaginaTrabalhadores = {
   itens: Trabalhador[]
@@ -23,18 +18,6 @@ type Estado =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
   | { kind: 'success'; pagina: PaginaTrabalhadores }
-
-function eTrabalhador(valor: unknown): valor is Trabalhador {
-  if (typeof valor !== 'object' || valor === null) return false
-  const v = valor as Record<string, unknown>
-  return (
-    typeof v.id === 'string' &&
-    typeof v.terceirizadaId === 'string' &&
-    typeof v.nome === 'string' &&
-    typeof v.cpfMascarado === 'string' &&
-    typeof v.ativo === 'boolean'
-  )
-}
 
 function ePaginaTrabalhadores(valor: unknown): valor is PaginaTrabalhadores {
   if (typeof valor !== 'object' || valor === null) return false
@@ -60,8 +43,16 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
   const [indice, setIndice] = useState(0)
   const [tentativas, setTentativas] = useState(0)
   const [trabalhadorSelecionado, setTrabalhadorSelecionado] = useState<string | null>(null)
-  const semaforoId = useId()
+  const [ocupado, setOcupado] = useState(false)
+  const [cadastrando, setCadastrando] = useState(false)
+  const [recemCadastrado, setRecemCadastrado] = useState<Trabalhador | null>(null)
+  const detalheId = useId()
   const cursor = cursores[indice] ?? null
+  const itens = estado.kind === 'success' ? estado.pagina.itens : []
+  const trabalhadores =
+    indice === 0 && recemCadastrado && !itens.some((item) => item.id === recemCadastrado.id)
+      ? [recemCadastrado, ...itens]
+      : itens
 
   useEffect(() => {
     const controller = new AbortController()
@@ -117,6 +108,14 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
     setTentativas((valor) => valor + 1)
   }
 
+  function aposCadastro(trabalhador: Trabalhador) {
+    setRecemCadastrado(trabalhador)
+    setTrabalhadorSelecionado(null)
+    setCursores([null])
+    setIndice(0)
+    tentarNovamente()
+  }
+
   function proximaPagina(proximoCursor: string) {
     setCursores((atual) => [...atual.slice(0, indice + 1), proximoCursor])
     setIndice((atual) => atual + 1)
@@ -137,19 +136,32 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
           <h2 id="j2-title">Trabalhadores</h2>
           <p>Dados consultados diretamente na API do Habilita.</p>
         </div>
-        <button type="button" onClick={tentarNovamente} disabled={estado.kind === 'loading'}>
+        <button
+          type="button"
+          onClick={tentarNovamente}
+          disabled={estado.kind === 'loading' || ocupado || cadastrando}
+        >
           Atualizar
         </button>
       </div>
 
+      {podeEditarJ2(sessao.papel) && (
+        <CadastroTrabalhador
+          sessao={sessao}
+          papel={sessao.papel}
+          ocupado={ocupado}
+          onOcupado={setCadastrando}
+          onCadastro={aposCadastro}
+        />
+      )}
       {estado.kind === 'loading' && <LoadingState message="Carregando trabalhadores..." />}
       {estado.kind === 'error' && <ErrorState message={estado.message} onRetry={tentarNovamente} />}
-      {estado.kind === 'success' && estado.pagina.itens.length === 0 && (
+      {estado.kind === 'success' && trabalhadores.length === 0 && (
         <p role="status" className="trabalhadores-panel__empty">
           Nenhum trabalhador encontrado nesta página.
         </p>
       )}
-      {estado.kind === 'success' && estado.pagina.itens.length > 0 && (
+      {estado.kind === 'success' && trabalhadores.length > 0 && (
         <div className="trabalhadores-panel__table-scroll">
           <table>
             <caption>Trabalhadores cadastrados — página {indice + 1}</caption>
@@ -159,13 +171,13 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
                 <th scope="col">CPF</th>
                 <th scope="col">Terceirizada</th>
                 <th scope="col">Situação</th>
-                <th scope="col">Semáforo</th>
+                <th scope="col">Detalhes</th>
               </tr>
             </thead>
             <tbody>
-              {estado.pagina.itens.map((trabalhador) => {
+              {trabalhadores.map((trabalhador) => {
                 const expandido = trabalhadorSelecionado === trabalhador.id
-                const acao = expandido ? 'Fechar semáforo' : 'Ver semáforo'
+                const acao = expandido ? 'Fechar detalhes' : 'Ver detalhes'
 
                 return (
                   <Fragment key={trabalhador.id}>
@@ -183,7 +195,8 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
                           type="button"
                           aria-label={`${acao} de ${trabalhador.nome}`}
                           aria-expanded={expandido}
-                          aria-controls={expandido ? semaforoId : undefined}
+                          aria-controls={expandido ? detalheId : undefined}
+                          disabled={ocupado || cadastrando}
                           onClick={() =>
                             setTrabalhadorSelecionado(expandido ? null : trabalhador.id)
                           }
@@ -195,10 +208,12 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
                     {expandido && (
                       <tr>
                         <td colSpan={5}>
-                          <SemaforoTrabalhador
-                            id={semaforoId}
+                          <DetalheTrabalhador
+                            id={detalheId}
                             sessao={sessao}
-                            trabalhadorId={trabalhador.id}
+                            trabalhador={trabalhador}
+                            cadastrando={cadastrando}
+                            onOcupado={setOcupado}
                           />
                         </td>
                       </tr>
@@ -212,13 +227,17 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
       )}
       {estado.kind === 'success' && (
         <nav className="trabalhadores-panel__pagination" aria-label="Paginação de trabalhadores">
-          <button type="button" onClick={paginaAnterior} disabled={indice === 0}>
+          <button
+            type="button"
+            onClick={paginaAnterior}
+            disabled={indice === 0 || ocupado || cadastrando}
+          >
             Anterior
           </button>
           <span>Página {indice + 1}</span>
           <button
             type="button"
-            disabled={!estado.pagina.proximoCursor}
+            disabled={!estado.pagina.proximoCursor || ocupado || cadastrando}
             onClick={() => {
               if (estado.pagina.proximoCursor) proximaPagina(estado.pagina.proximoCursor)
             }}

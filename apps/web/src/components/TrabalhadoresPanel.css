@@ -101,3 +101,80 @@
   gap: 1rem;
   margin-top: 1.5rem;
 }
+
+.trabalhadores-panel__detalhe,
+.trabalhadores-panel__acoes {
+  display: grid;
+  gap: 1rem;
+}
+
+.trabalhadores-panel__acoes {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+}
+
+.trabalhadores-panel__acoes section,
+.trabalhadores-panel__cadastro {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid #dbe4ee;
+  border-radius: 8px;
+}
+
+.trabalhadores-panel__cadastro {
+  max-width: 40rem;
+  margin-bottom: 1rem;
+}
+
+.trabalhadores-panel__acoes h3,
+.trabalhadores-panel__cadastro h3 {
+  margin-top: 0;
+}
+
+.trabalhadores-panel__acoes fieldset,
+.trabalhadores-panel__cadastro fieldset {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.trabalhadores-panel__legenda,
+.trabalhadores-panel__cadastro legend {
+  margin-bottom: 0.5rem;
+  padding: 0;
+}
+
+.trabalhadores-panel__acoes select,
+.trabalhadores-panel__cadastro select {
+  width: 100%;
+  padding: 0.6rem;
+  border: 1px solid #64748b;
+  border-radius: 6px;
+  background: #fff;
+  color: #172033;
+  font: inherit;
+}
+
+.trabalhadores-panel__acoes select:focus-visible,
+.trabalhadores-panel__cadastro select:focus-visible {
+  outline: 2px solid #174d83;
+  outline-offset: 2px;
+}
+
+.trabalhadores-panel__acoes button,
+.trabalhadores-panel__cadastro button {
+  justify-self: start;
+  margin-top: 0.25rem;
+}
+
+.trabalhadores-panel__acoes [role='alert'],
+.trabalhadores-panel__cadastro [role='alert'] {
+  color: #9c2531;
+}
+
+.trabalhadores-panel__acoes p[role='status']:empty,
+.trabalhadores-panel__cadastro p[role='status']:empty {
+  margin: 0;
+}
