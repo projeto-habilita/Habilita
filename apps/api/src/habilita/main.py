@@ -20,8 +20,8 @@ from habilita.comum.erros import (
     validation_exception_handler,
 )
 from habilita.config import get_settings
-from habilita.portaria.rotas import router as portaria_router
 from habilita.jobs.rotas import router as jobs_router
+from habilita.portaria.rotas import router as portaria_router
 from habilita.saude.rotas import router as saude_router
 from habilita.sessao.rotas import router as sessao_router
 from habilita.trabalhadores.rotas import router as trabalhadores_router

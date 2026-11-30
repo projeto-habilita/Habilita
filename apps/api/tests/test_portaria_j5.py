@@ -10,6 +10,10 @@ Cobre:
   outro porteiro do mesmo tenant continua recebendo 200).
 - H18.CA2: Proíbe registrar ENTRADA para consulta BLOQUEADO/NAO_CADASTRADO (422) e proíbe papel
   terceirizada nas rotas da portaria (403).
+- H18.CA3: Consulta com mais de 10 minutos responde 409 em `POST /acessos`.
+- H04.CA6: Toda consulta gera 1 registro de auditoria com o resultado (sem CPF).
+- Isolamento: consulta de outro tenant -> 404; admin/analista em `POST /acessos` -> 403;
+  CPF inválido -> 400.
 """
 
 from __future__ import annotations
@@ -21,6 +25,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from habilita.cadastros.repositorio import CadastrosRepositorio
+from habilita.portaria import rotas as portaria_rotas
 from habilita.portaria.rotas import resetar_rate_limit_portaria_para_testes
 
 from .conftest import (
@@ -301,3 +307,104 @@ def test_h18_ca2_terceirizada_proibida_nas_rotas_da_portaria_retorna_403(
         headers=headers_terceirizada_1_alfa,
     )
     assert resp_a.status_code == 403
+
+
+def test_h18_ca3_consulta_com_mais_de_10_minutos_retorna_409(
+    client: TestClient,
+    headers_porteiro_alfa: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Consulta expirada (> 10 min) não pode ser usada: API responde 409 e exige nova consulta."""
+    resp_cons = client.post(
+        "/liberacoes/consultas",
+        json={"cpf": _gerar_cpf_valido(31)},
+        headers=headers_porteiro_alfa,
+    )
+    assert resp_cons.status_code == 200
+    consulta_id = resp_cons.json()["consultaId"]
+
+    daqui_11_min = datetime.datetime.now(UTC) + datetime.timedelta(minutes=11)
+    monkeypatch.setattr(portaria_rotas, "_agora", lambda: daqui_11_min)
+
+    resp = client.post(
+        "/acessos",
+        json={"consultaId": consulta_id, "decisao": "BARRADO"},
+        headers=headers_porteiro_alfa,
+    )
+    assert resp.status_code == 409
+    assert "application/problem+json" in resp.headers.get("content-type", "")
+
+
+def test_h04_ca6_toda_consulta_gera_registro_de_auditoria_com_resultado(
+    client: TestClient,
+    headers_porteiro_alfa: dict[str, str],
+) -> None:
+    """Cada consulta gera 1 evento CONSULTA_LIBERACAO na auditoria do tenant, sem o CPF."""
+    cpf = _gerar_cpf_valido(32)
+    resp = client.post(
+        "/liberacoes/consultas",
+        json={"cpf": cpf},
+        headers=headers_porteiro_alfa,
+    )
+    assert resp.status_code == 200
+    consulta_id = resp.json()["consultaId"]
+
+    eventos = [
+        e
+        for e in CadastrosRepositorio(tenant_id=TNT_ALFA).listar_auditoria()
+        if e.get("tipo") == "CONSULTA_LIBERACAO" and e.get("consultaId") == consulta_id
+    ]
+    assert len(eventos) == 1
+    assert eventos[0]["resultado"] == "NAO_CADASTRADO"
+    assert cpf not in str(eventos[0])
+
+
+def test_h18_isolamento_consulta_de_outro_tenant_retorna_404(
+    client: TestClient,
+    headers_porteiro_alfa: dict[str, str],
+    headers_porteiro_beta: dict[str, str],
+) -> None:
+    """Porteiro de outro tenant não enxerga a consulta: 404 (nunca 403)."""
+    resp_cons = client.post(
+        "/liberacoes/consultas",
+        json={"cpf": _gerar_cpf_valido(33)},
+        headers=headers_porteiro_alfa,
+    )
+    consulta_id = resp_cons.json()["consultaId"]
+
+    resp = client.post(
+        "/acessos",
+        json={"consultaId": consulta_id, "decisao": "BARRADO"},
+        headers=headers_porteiro_beta,
+    )
+    assert resp.status_code == 404
+
+
+def test_h18_admin_e_analista_proibidos_em_registrar_acesso_retorna_403(
+    client: TestClient,
+    headers_admin_alfa: dict[str, str],
+    headers_analista_alfa: dict[str, str],
+) -> None:
+    """Só porteiro registra acesso; admin_contratante e analista_sst recebem 403."""
+    for headers in (headers_admin_alfa, headers_analista_alfa):
+        resp = client.post(
+            "/acessos",
+            json={"consultaId": "cns_12345", "decisao": "BARRADO"},
+            headers=headers,
+        )
+        assert resp.status_code == 403
+
+
+def test_h04_cpf_invalido_retorna_400(
+    client: TestClient,
+    headers_porteiro_alfa: dict[str, str],
+) -> None:
+    """CPF com dígito verificador errado ou formato inválido responde 400 (Problem Details)."""
+    for cpf in ("12345678900", "111.111.111-11", "abc"):
+        resp = client.post(
+            "/liberacoes/consultas",
+            json={"cpf": cpf},
+            headers=headers_porteiro_alfa,
+        )
+        assert resp.status_code == 400
+        assert "application/problem+json" in resp.headers.get("content-type", "")

@@ -6,8 +6,10 @@ RN-10, RN-11 e ADR 0008:
 - A resposta de `/liberacoes/consultas` NUNCA expõe dados de documentos (tipos, validades,
   pendências, motivos de rejeição, URLs de storage, semáforo ou contratos).
 - Rate limit de 30 consultas por minuto por usuário autenticado (HTTP 429 com `Retry-After`).
+- Toda consulta gera 1 registro em `tenants/{tenantId}/auditoria` com o resultado (H04.CA6).
 - O registro em `/acessos` valida a existência da consulta no tenant (404), unicidade (409),
-  janela máxima de 10 minutos (422) e proíbe `ENTRADA` quando a consulta não foi `LIBERADO` (422).
+  janela máxima de 10 minutos (409, H18.CA3) e proíbe `ENTRADA` quando a consulta não foi
+  `LIBERADO` (422).
 """
 
 from __future__ import annotations
@@ -117,6 +119,11 @@ class AcessoResponse(BaseModel):
     registradoEm: str
 
 
+def _agora() -> datetime.datetime:
+    """Instante atual em UTC (isolado para os testes simularem a passagem do tempo)."""
+    return datetime.datetime.now(UTC)
+
+
 def resetar_rate_limit_portaria_para_testes() -> None:
     """Limpa o histórico de rate limit entre testes."""
     _HISTORICO_RATE_LIMIT.clear()
@@ -179,7 +186,7 @@ def _avaliar_liberacao_trabalhador(
         return "BLOQUEADO", resumo
 
     repo_cad = CadastrosRepositorio(tenant_id=tenant_id)
-    hoje_iso = datetime.datetime.now(UTC).date().isoformat()
+    hoje_iso = _agora().date().isoformat()
 
     for aloc in trb.alocacoes:
         contrato = repo_cad.obter_contrato(aloc.contratoId)
@@ -242,7 +249,7 @@ def consultar_liberacao(
         ),
     }
 
-    agora = datetime.datetime.now(UTC)
+    agora = _agora()
     expira_em = (agora + datetime.timedelta(minutes=PRAZO_EXPIRACAO_CONSULTA_MINUTOS)).isoformat()
     consulta_id = f"cns_{uuid.uuid4().hex[:10]}"
 
@@ -267,6 +274,17 @@ def consultar_liberacao(
         )
     if get_settings().app_env == "local":
         _BANCO_CONSULTAS.setdefault(usuario.tenant_id, {})[consulta_id] = registro_consulta
+
+    # H04.CA6: toda consulta gera 1 registro de auditoria com o resultado (sem CPF).
+    CadastrosRepositorio(tenant_id=usuario.tenant_id).registrar_evento_auditoria(
+        {
+            "tipo": "CONSULTA_LIBERACAO",
+            "consultaId": consulta_id,
+            "resultado": resultado,
+            "trabalhadorId": resumo_trb.id if resumo_trb else None,
+            "atorUid": usuario.uid,
+        }
+    )
 
     return ResultadoLiberacaoResponse(
         consultaId=consulta_id,
@@ -317,18 +335,17 @@ def registrar_acesso(
     if consulta_dados.get("acessoRegistrado"):
         raise conflito("Já existe um registro de acesso vinculado a esta consulta.")
 
-    agora = datetime.datetime.now(UTC)
+    agora = _agora()
     expira_str = str(consulta_dados.get("expiraEm", ""))
+    dt_expira: datetime.datetime | None
     try:
         dt_expira = datetime.datetime.fromisoformat(expira_str)
-        if agora > dt_expira:
-            raise AppException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                title="Regra de negócio violada",
-                detail="Consulta de liberação expirada (prazo máximo de 10 minutos).",
-            )
     except ValueError:
-        pass
+        # Data inválida ou ausente: trata como expirada para não liberar acesso indevido.
+        dt_expira = None
+    if dt_expira is None or agora > dt_expira:
+        # H18.CA3: consulta com mais de 10 minutos responde 409 e exige nova consulta.
+        raise conflito("Consulta de liberação expirada (prazo de 10 minutos). Faça nova consulta.")
 
     if payload.decisao == "ENTRADA" and consulta_dados.get("resultado") != "LIBERADO":
         raise AppException(
