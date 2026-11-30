@@ -1,0 +1,142 @@
+# Publicação contínua da API FastAPI na Vercel Hobby (DO-10 / Plano Custo Zero).
+# - Acionado automaticamente após conclusão bem-sucedida do workflow `CI` na `main`,
+#   ou manualmente via `workflow_dispatch`.
+# - Usa Vercel CLI (`pull` -> `build --prod` -> `deploy --prebuilt --prod`) a partir
+#   de uma cópia limpa de `apps/api` sem `.git` para evitar bloqueio por autor de commit no Hobby.
+name: Deploy API (Vercel)
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# Menor permissão possível: só lê o código-fonte.
+permissions:
+  contents: read
+
+# Nunca cancela um deploy de produção em andamento.
+concurrency:
+  group: deploy-api-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy-prod:
+    name: deploy-prod
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main')
+    steps:
+      - name: Checkout (commit validado pelo CI)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Validar segredos obrigatórios da Vercel
+        env:
+          CHECK_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          CHECK_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          CHECK_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          set +x
+          if [ -z "${CHECK_TOKEN}" ]; then
+            echo "::error::Segredo obrigatório ausente: defina VERCEL_TOKEN em Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          if [ -z "${CHECK_ORG_ID}" ]; then
+            echo "::error::Segredo obrigatório ausente: defina VERCEL_ORG_ID em Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          if [ -z "${CHECK_PROJECT_ID}" ]; then
+            echo "::error::Segredo obrigatório ausente: defina VERCEL_PROJECT_ID em Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: "apps/web/.nvmrc"
+
+      - name: Configurar Python 3.12 e uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.1"
+          python-version: "3.12"
+
+      - name: Instalar Vercel CLI (versão fixa)
+        run: npm install --global vercel@68.0.0
+
+      - name: Preparar diretório limpo de deploy (sem .git)
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/habilita-api-deploy
+          mkdir -p /tmp/habilita-api-deploy
+          cp apps/api/app.py apps/api/pyproject.toml apps/api/uv.lock /tmp/habilita-api-deploy/
+          cp -r apps/api/src /tmp/habilita-api-deploy/src
+
+      - name: Baixar configuração do projeto (vercel pull)
+        working-directory: /tmp/habilita-api-deploy
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel pull --yes --environment=production --token="${VERCEL_TOKEN}"
+
+      - name: Exigir APP_ENV=prod na configuração da Vercel
+        working-directory: /tmp/habilita-api-deploy
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - << 'EOF'
+          from pathlib import Path
+          import sys
+
+          env_file = Path(".vercel/.env.production.local")
+          if not env_file.is_file():
+              print("::error::Arquivo .vercel/.env.production.local não foi gerado pelo vercel pull.")
+              sys.exit(1)
+
+          app_env = None
+          for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+              line = raw_line.strip()
+              if not line or line.startswith("#") or "=" not in line:
+                  continue
+              key, value = line.split("=", 1)
+              if key.strip() == "APP_ENV":
+                  app_env = value.strip().strip('"').strip("'")
+                  break
+
+          if app_env != "prod":
+              print(
+                  f"::error::APP_ENV obrigatório como 'prod' na Vercel (encontrado: {app_env!r}). "
+                  "Deploy abortado para evitar subir a API em modo local/demo."
+              )
+              sys.exit(1)
+
+          print("Configuração validada: APP_ENV=prod confirmado na Vercel.")
+          EOF
+
+      - name: Compilar artefatos serverless (vercel build --prod)
+        working-directory: /tmp/habilita-api-deploy
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel build --prod --token="${VERCEL_TOKEN}"
+
+      - name: Publicar em produção na Vercel (vercel deploy --prebuilt --prod)
+        working-directory: /tmp/habilita-api-deploy
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel deploy --prebuilt --prod --token="${VERCEL_TOKEN}"
