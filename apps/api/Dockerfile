@@ -20,8 +20,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=8000 \
     PATH="/opt/venv/bin:$PATH"
 
-# Usuário comum (UID/GID 1000): o processo nunca roda como root.
-RUN groupadd --gid 1000 app \
+# Aplica patches de segurança (libzstd1 e zlib1g) e cria usuário comum (UID/GID 1000).
+RUN apt-get update \
+    && apt-get install --only-upgrade -y --no-install-recommends libzstd1 zlib1g \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 1000 app \
     && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin app
 
 WORKDIR /app
