@@ -231,6 +231,7 @@ jobs:
     needs:
       - api-qualidade
       - web-qualidade
+      - seed-qualidade
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -251,6 +252,13 @@ jobs:
           set -euo pipefail
           uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o /tmp/api-reqs.txt
           uvx pip-audit -r /tmp/api-reqs.txt --no-deps
+
+      - name: Auditar dependências Python do seed com pip-audit
+        working-directory: seed
+        run: |
+          set -euo pipefail
+          uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o /tmp/seed-reqs.txt
+          uvx pip-audit -r /tmp/seed-reqs.txt --no-deps
 
       - name: Configurar Node.js (versão sincronizada com apps/web/.nvmrc)
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
