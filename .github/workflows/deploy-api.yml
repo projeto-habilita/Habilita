@@ -71,6 +71,7 @@ jobs:
         with:
           version: "0.13.1"
           python-version: "3.12"
+          enable-cache: false
 
       - name: Instalar Vercel CLI (versão fixa)
         run: npm install --global vercel@68.0.0
@@ -80,7 +81,7 @@ jobs:
           set -euo pipefail
           rm -rf /tmp/habilita-api-deploy
           mkdir -p /tmp/habilita-api-deploy
-          cp apps/api/app.py apps/api/pyproject.toml apps/api/uv.lock /tmp/habilita-api-deploy/
+          cp apps/api/app.py apps/api/vercel.json apps/api/pyproject.toml apps/api/uv.lock /tmp/habilita-api-deploy/
           cp -r apps/api/src /tmp/habilita-api-deploy/src
 
       - name: Baixar configuração do projeto (vercel pull)
