@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import datetime
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from google.cloud.firestore import Client as FirestoreClient
 
@@ -72,10 +72,14 @@ def _normalizar_pendencias(pendencias_brutas: Any) -> list[Pendencia]:
         elif isinstance(item, dict):
             tipo_id = str(item.get("tipoDocumentoId", ""))
             tipo_nome = str(item.get("tipoNome") or item.get("tipoDocumentoNome") or tipo_id)
-            motivo = str(item.get("motivo", "AUSENTE"))
+            motivo_raw = str(item.get("motivo", "AUSENTE"))
+            motivo: Literal["AUSENTE", "VENCIDO"] = (
+                "VENCIDO" if motivo_raw == "VENCIDO" else "AUSENTE"
+            )
             resultado.append(
                 Pendencia(
                     tipoDocumentoId=tipo_id,
+                    tipoDocumentoNome=tipo_nome,
                     tipoNome=tipo_nome,
                     motivo=motivo,
                 )
