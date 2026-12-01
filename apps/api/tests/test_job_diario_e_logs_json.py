@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import datetime
+import io
 import json
 import logging
 from typing import Any, Literal
@@ -27,6 +28,7 @@ from pydantic import SecretStr, ValidationError
 from habilita.armazenamento.porta import ArmazenamentoDocumentos, ArmazenamentoError
 from habilita.comum.auth import extrair_usuario
 from habilita.comum.erros import AppException
+from habilita.comum.firestore import obter_firestore_client
 from habilita.config import Settings
 from habilita.jobs.rotas import _BANCO_ALERTAS, _calcular_situacao_e_marco
 from habilita.trabalhadores.repositorio import (
@@ -36,7 +38,7 @@ from habilita.trabalhadores.repositorio import (
 )
 from habilita.trabalhadores.schemas import ArquivoMetadados
 
-from .conftest import CTR_ALFA_1, TNT_ALFA, TRB_ALFA_1
+from .conftest import CTR_ALFA_1, TER_ALFA_1, TNT_ALFA, TRB_ALFA_1
 
 
 # -----------------------------------------------------------------------------
@@ -306,8 +308,46 @@ def test_issue_114_token_invalido_nao_vaza_texto_excecao_firebase(
 # -----------------------------------------------------------------------------
 # H15.CA1 / H15.CA2 / H15.CA3 (HB-07 / #116) - Transição de semáforo e idempotência
 # -----------------------------------------------------------------------------
+def _gerar_cpf_ficticio_j4(semente: int) -> str:
+    """Gera CPF matemático fictício válido para testes isolados (sem PII real)."""
+    base = f"{930000000 + semente:09d}"
+    d1 = sum(int(base[i]) * (10 - i) for i in range(9)) % 11
+    d1 = 0 if d1 < 2 else 11 - d1
+    b10 = base + str(d1)
+    d2 = sum(int(b10[i]) * (11 - i) for i in range(10)) % 11
+    d2 = 0 if d2 < 2 else 11 - d2
+    return f"{base}{d1}{d2}"
+
+
+def _listar_alertas_trabalhador(
+    client: TestClient,
+    headers_admin: dict[str, str],
+    trabalhador_id: str,
+) -> list[dict[str, Any]]:
+    """Lista todos os alertas de um trabalhador via GET /alertas paginando cursores."""
+    encontrados: list[dict[str, Any]] = []
+    cursor: str | None = None
+    while True:
+        params: dict[str, Any] = {"naoLidos": "false", "limite": 50}
+        if cursor:
+            params["cursor"] = cursor
+        resp = client.get("/alertas", params=params, headers=headers_admin)
+        assert resp.status_code == 200
+        corpo = resp.json()
+        encontrados.extend(
+            item for item in corpo["itens"] if item["trabalhadorId"] == trabalhador_id
+        )
+        cursor = corpo.get("proximoCursor")
+        if not cursor:
+            break
+    return encontrados
+
+
 def test_h15_ca1_ca2_ca3_transicao_semaforo_e_idempotencia(
     client: TestClient,
+    headers_admin_alfa: dict[str, str],
+    headers_analista_alfa: dict[str, str],
+    headers_terceirizada_1_alfa: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """J4 transita semáforo VERDE -> AMARELO -> VERMELHO mantendo idempotência no mesmo dia."""
@@ -319,91 +359,99 @@ def test_h15_ca1_ca2_ca3_transicao_semaforo_e_idempotencia(
     snapshot_docs = copy.deepcopy(_BANCO_DOCUMENTOS)
     snapshot_alertas = copy.deepcopy(_BANCO_ALERTAS)
 
-    trb_id = "trb_j4_transicao"
+    db = obter_firestore_client()
+    pdf_ficticio = b"%PDF-1.4\nDOCUMENTO FICTICIO J4 TRANSICAO SEMAFORO\n" + b"0" * 64
+    cpf_ficticio = _gerar_cpf_ficticio_j4(1161)
+
+    trb_id: str | None = None
+    doc_ids: list[str] = []
+
     try:
-        _BANCO_TRABALHADORES.setdefault(TNT_ALFA, {})[trb_id] = {
-            "id": trb_id,
-            "terceirizadaId": "ter_alfa_1",
-            "nome": "Trabalhador Transição J4",
-            "cpfMascarado": "***.999.001-**",
-            "cpfHash": "hash_ficticio_j4_transicao",
-            "ativo": True,
-            "alocacoes": [CTR_ALFA_1],
-        }
-        docs_alfa = _BANCO_DOCUMENTOS.setdefault(TNT_ALFA, {})
+        resp_trb = client.post(
+            "/trabalhadores",
+            json={
+                "nome": "Trabalhador Transição J4",
+                "cpf": cpf_ficticio,
+                "terceirizadaId": TER_ALFA_1,
+            },
+            headers=headers_admin_alfa,
+        )
+        assert resp_trb.status_code == 201
+        trb_id = str(resp_trb.json()["id"])
+
+        resp_aloc = client.post(
+            f"/contratos/{CTR_ALFA_1}/alocacoes",
+            json={"trabalhadorId": trb_id},
+            headers=headers_admin_alfa,
+        )
+        assert resp_aloc.status_code == 201
+
         for tipo_doc in ("tip_aso", "tip_nr10", "tip_nr35"):
-            doc_id = f"doc_j4_{tipo_doc}"
-            docs_alfa[doc_id] = {
-                "id": doc_id,
-                "trabalhadorId": trb_id,
-                "tipoDocumentoId": tipo_doc,
-                "validoAte": "2026-12-30",
-                "statusRevisao": "APROVADO",
-                "enviadoEm": "2026-10-01T10:00:00Z",
-                "dataEmissao": "2026-01-01",
-            }
-        _BANCO_ALERTAS.setdefault(TNT_ALFA, {}).clear()
+            resp_up = client.post(
+                f"/trabalhadores/{trb_id}/documentos",
+                files={
+                    "arquivo": (f"{tipo_doc}_j4.pdf", io.BytesIO(pdf_ficticio), "application/pdf")
+                },
+                data={"tipoDocumentoId": tipo_doc, "validoAte": "2027-02-01"},
+                headers=headers_terceirizada_1_alfa,
+            )
+            assert resp_up.status_code == 201
+            doc_id = str(resp_up.json()["id"])
+            doc_ids.append(doc_id)
 
-        repo_trb = TrabalhadoresRepositorio(tenant_id=TNT_ALFA, db=None)
+            resp_apr = client.post(
+                f"/documentos/{doc_id}/aprovacao",
+                headers=headers_analista_alfa,
+            )
+            assert resp_apr.status_code == 200
 
-        # 1) D+40 (> 30 dias): semáforo VERDE e zero alertas para o trabalhador
+        repo_trb = TrabalhadoresRepositorio(tenant_id=TNT_ALFA)
+
+        # 1) D+40 (> 30 dias antes de 2027-02-01): semáforo VERDE e zero alertas para o trabalhador
         resp_d40 = client.post(
             "/internal/jobs/recalculo-vencimentos",
-            json={"dataReferencia": "2026-11-20"},
+            json={"dataReferencia": "2026-12-23"},
             headers=headers_job,
         )
         assert resp_d40.status_code == 200
         assert resp_d40.json()["status"] == "CONCLUIDO"
         assert (
             repo_trb.calcular_semaforo(
-                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2026, 11, 20)
+                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2026, 12, 23)
             ).semaforo
             == "VERDE"
         )
-        assert [
-            a for a in _BANCO_ALERTAS.get(TNT_ALFA, {}).values() if a["trabalhadorId"] == trb_id
-        ] == []
+        assert _listar_alertas_trabalhador(client, headers_admin_alfa, trb_id) == []
 
         # 2) D+30 (<= 30 dias): transita para AMARELO e gera alertas uma única vez no dia
         resp_d30_1 = client.post(
             "/internal/jobs/recalculo-vencimentos",
-            json={"dataReferencia": "2026-11-30"},
+            json={"dataReferencia": "2027-01-02"},
             headers=headers_job,
         )
         assert resp_d30_1.status_code == 200
         assert resp_d30_1.json()["alertasCriados"] >= 3
         assert (
             repo_trb.calcular_semaforo(
-                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2026, 11, 30)
+                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2027, 1, 2)
             ).semaforo
             == "AMARELO"
         )
-        alertas_d30 = [
-            a for a in _BANCO_ALERTAS.get(TNT_ALFA, {}).values() if a["trabalhadorId"] == trb_id
-        ]
+        alertas_d30 = _listar_alertas_trabalhador(client, headers_admin_alfa, trb_id)
         assert len(alertas_d30) == 3
         assert all(a["tipo"] == "VENCE_EM_30_DIAS" for a in alertas_d30)
 
         resp_d30_2 = client.post(
             "/internal/jobs/recalculo-vencimentos",
-            json={"dataReferencia": "2026-11-30"},
+            json={"dataReferencia": "2027-01-02"},
             headers=headers_job,
         )
         assert resp_d30_2.status_code == 200
         assert resp_d30_2.json()["alertasCriados"] == 0
-        assert (
-            len(
-                [
-                    a
-                    for a in _BANCO_ALERTAS.get(TNT_ALFA, {}).values()
-                    if a["trabalhadorId"] == trb_id
-                ]
-            )
-            == 3
-        )
+        assert len(_listar_alertas_trabalhador(client, headers_admin_alfa, trb_id)) == 3
         assert (
             repo_trb.calcular_semaforo(
-                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2026, 11, 30)
+                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2027, 1, 2)
             ).semaforo
             == "AMARELO"
         )
@@ -411,48 +459,49 @@ def test_h15_ca1_ca2_ca3_transicao_semaforo_e_idempotencia(
         # 3) D-1 (< 0 dias): transita para VERMELHO e registra alertas VENCIDO de forma idempotente
         resp_dm1_1 = client.post(
             "/internal/jobs/recalculo-vencimentos",
-            json={"dataReferencia": "2026-12-31"},
+            json={"dataReferencia": "2027-02-02"},
             headers=headers_job,
         )
         assert resp_dm1_1.status_code == 200
         assert resp_dm1_1.json()["alertasCriados"] >= 3
         assert (
             repo_trb.calcular_semaforo(
-                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2026, 12, 31)
+                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2027, 2, 2)
             ).semaforo
             == "VERMELHO"
         )
-        alertas_dm1 = [
-            a
-            for a in _BANCO_ALERTAS.get(TNT_ALFA, {}).values()
-            if a["trabalhadorId"] == trb_id and a["tipo"] == "VENCIDO"
-        ]
-        assert len(alertas_dm1) == 3
+        alertas_total = _listar_alertas_trabalhador(client, headers_admin_alfa, trb_id)
+        assert len(alertas_total) == 6
+        assert len([a for a in alertas_total if a["tipo"] == "VENCIDO"]) == 3
 
         resp_dm1_2 = client.post(
             "/internal/jobs/recalculo-vencimentos",
-            json={"dataReferencia": "2026-12-31"},
+            json={"dataReferencia": "2027-02-02"},
             headers=headers_job,
         )
         assert resp_dm1_2.status_code == 200
         assert resp_dm1_2.json()["alertasCriados"] == 0
-        assert (
-            len(
-                [
-                    a
-                    for a in _BANCO_ALERTAS.get(TNT_ALFA, {}).values()
-                    if a["trabalhadorId"] == trb_id
-                ]
-            )
-            == 6
-        )
+        assert len(_listar_alertas_trabalhador(client, headers_admin_alfa, trb_id)) == 6
         assert (
             repo_trb.calcular_semaforo(
-                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2026, 12, 31)
+                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2027, 2, 2)
             ).semaforo
             == "VERMELHO"
         )
     finally:
+        if db is not None and trb_id is not None:
+            t_ref = db.collection("tenants").document(TNT_ALFA)
+            for doc_id in doc_ids:
+                t_ref.collection("trabalhadores").document(trb_id).collection(
+                    "documentos"
+                ).document(doc_id).delete()
+                t_ref.collection("documentos").document(doc_id).delete()
+                for tipo_alerta in ("VENCE_EM_30_DIAS", "VENCIDO"):
+                    t_ref.collection("alertas").document(f"{doc_id}_{tipo_alerta}").delete()
+            t_ref.collection("contratos").document(CTR_ALFA_1).collection("alocacoes").document(
+                trb_id
+            ).delete()
+            t_ref.collection("trabalhadores").document(trb_id).delete()
         _BANCO_TRABALHADORES.clear()
         _BANCO_TRABALHADORES.update(snapshot_trb)
         _BANCO_DOCUMENTOS.clear()
@@ -506,10 +555,10 @@ def test_do13_expurgo_90_dias_remove_vencido_e_preserva_valido(
 
     snapshot_docs = copy.deepcopy(_BANCO_DOCUMENTOS)
     snapshot_alertas = copy.deepcopy(_BANCO_ALERTAS)
+    db = obter_firestore_client()
 
-    try:
-        docs_alfa = _BANCO_DOCUMENTOS.setdefault(TNT_ALFA, {})
-        docs_alfa["doc_expurgo_vencido"] = {
+    docs_teste: dict[str, dict[str, Any]] = {
+        "doc_expurgo_vencido": {
             "id": "doc_expurgo_vencido",
             "trabalhadorId": TRB_ALFA_1,
             "tipoDocumentoId": "tip_aso",
@@ -522,8 +571,8 @@ def test_do13_expurgo_90_dias_remove_vencido_e_preserva_valido(
                 "contentType": "application/pdf",
                 "tamanhoBytes": 1024,
             },
-        }
-        docs_alfa["doc_expurgo_futuro"] = {
+        },
+        "doc_expurgo_futuro": {
             "id": "doc_expurgo_futuro",
             "trabalhadorId": TRB_ALFA_1,
             "tipoDocumentoId": "tip_nr10",
@@ -536,8 +585,8 @@ def test_do13_expurgo_90_dias_remove_vencido_e_preserva_valido(
                 "contentType": "application/pdf",
                 "tamanhoBytes": 1024,
             },
-        }
-        docs_alfa["doc_ativo_sem_expurgo"] = {
+        },
+        "doc_ativo_sem_expurgo": {
             "id": "doc_ativo_sem_expurgo",
             "trabalhadorId": TRB_ALFA_1,
             "tipoDocumentoId": "tip_nr35",
@@ -549,7 +598,17 @@ def test_do13_expurgo_90_dias_remove_vencido_e_preserva_valido(
                 "contentType": "application/pdf",
                 "tamanhoBytes": 1024,
             },
-        }
+        },
+    }
+
+    try:
+        if db is not None:
+            t_ref = db.collection("tenants").document(TNT_ALFA)
+            t_ref.set({"id": TNT_ALFA}, merge=True)
+            for doc_id, doc_dados in docs_teste.items():
+                t_ref.collection("documentos").document(doc_id).set(doc_dados)
+        else:
+            _BANCO_DOCUMENTOS.setdefault(TNT_ALFA, {}).update(docs_teste)
 
         resp = client.post(
             "/internal/jobs/recalculo-vencimentos",
@@ -574,6 +633,10 @@ def test_do13_expurgo_90_dias_remove_vencido_e_preserva_valido(
         assert caminho_futuro in objetos_bucket
         assert caminho_ativo in objetos_bucket
     finally:
+        if db is not None:
+            t_ref = db.collection("tenants").document(TNT_ALFA)
+            for doc_id in docs_teste:
+                t_ref.collection("documentos").document(doc_id).delete()
         _BANCO_DOCUMENTOS.clear()
         _BANCO_DOCUMENTOS.update(snapshot_docs)
         _BANCO_ALERTAS.clear()
