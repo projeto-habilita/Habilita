@@ -761,13 +761,6 @@ def test_contrato_schemas_j2_j3_trabalhadores_documentos(
     assert resp_rej.json()["motivoRejeicao"] is not None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Divergência de contrato: schema Pendencia retorna 'tipoNome' em "
-        "src/habilita/trabalhadores/schemas.py, mas openapi.yaml exige 'tipoDocumentoNome'."
-    ),
-)
 def test_contrato_schema_pendencia_usa_tipo_documento_nome(
     client: TestClient,
     headers_terceirizada_1_alfa: dict[str, str],
@@ -780,13 +773,6 @@ def test_contrato_schema_pendencia_usa_tipo_documento_nome(
     assert "tipoDocumentoNome" in alocacoes[0]["pendencias"][0]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Divergência de contrato: GET /documentos usa query param 'statusRevisao' no FastAPI "
-        "em vez de 'status' especificado no openapi.yaml."
-    ),
-)
 def test_contrato_get_documentos_filtra_por_query_param_status(
     client: TestClient,
     headers_analista_alfa: dict[str, str],
