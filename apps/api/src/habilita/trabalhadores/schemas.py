@@ -60,13 +60,14 @@ class Trabalhador(BaseModel):
 
 
 class Pendencia(BaseModel):
-    """Representação de pendência documental."""
+    """Representação de pendência documental (schema Pendencia do OpenAPI)."""
 
     model_config = ConfigDict(extra="forbid")
 
     tipoDocumentoId: str
+    tipoDocumentoNome: str
     tipoNome: str
-    motivo: str
+    motivo: Literal["AUSENTE", "VENCIDO"]
 
 
 class Alocacao(BaseModel):

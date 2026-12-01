@@ -499,6 +499,7 @@ class TrabalhadoresRepositorio:
                 pendencias.append(
                     Pendencia(
                         tipoDocumentoId=tipo_id,
+                        tipoDocumentoNome=tipo_nome,
                         tipoNome=tipo_nome,
                         motivo="AUSENTE",
                     )
@@ -519,6 +520,7 @@ class TrabalhadoresRepositorio:
                 pendencias.append(
                     Pendencia(
                         tipoDocumentoId=tipo_id,
+                        tipoDocumentoNome=tipo_nome,
                         tipoNome=tipo_nome,
                         motivo="VENCIDO",
                     )
@@ -636,7 +638,6 @@ class TrabalhadoresRepositorio:
         limite: int = 20,
         cursor: str | None = None,
     ) -> tuple[list[Documento], str | None]:
-        usou_paginacao_nativa = False
         todos: list[dict[str, Any]] = []
         if self.db is not None:
             col: Any = self._tenant_ref().collection("documentos")
@@ -644,41 +645,29 @@ class TrabalhadoresRepositorio:
                 col = col.where("statusRevisao", "==", status_revisao)
             query: Any = col.order_by("id")
 
-            if not terceirizada_id_filtro and callable(getattr(type(query), "start_after", None)):
-                if cursor:
-                    query = query.start_after({"id": cursor})
-                query = query.limit(limite + 1)
-                usou_paginacao_nativa = True
-
             todos = [doc_dict for d in query.stream() if (doc_dict := d.to_dict()) is not None]
 
             if not todos:
-                usou_paginacao_nativa = False
                 cg: Any = self.db.collection_group("documentos")
                 if status_revisao:
                     cg = cg.where("statusRevisao", "==", status_revisao)
-                todos = sorted(
-                    (
-                        doc_dict
-                        for d in cg.stream()
-                        if d.reference.path.startswith(f"tenants/{self.tenant_id}/")
-                        and (doc_dict := d.to_dict()) is not None
-                    ),
-                    key=lambda doc: str(doc.get("id", "")),
-                )
+                todos = [
+                    doc_dict
+                    for d in cg.stream()
+                    if d.reference.path.startswith(f"tenants/{self.tenant_id}/")
+                    and (doc_dict := d.to_dict()) is not None
+                ]
         else:
             if get_settings().app_env != "local":
                 raise RuntimeError("Armazenamento em memória não é permitido fora de ENV=local.")
 
-        if not todos and not cursor and get_settings().app_env == "local":
-            usou_paginacao_nativa = False
+        if self.db is None or (not todos and not cursor and get_settings().app_env == "local"):
             docs_map = _BANCO_DOCUMENTOS.setdefault(self.tenant_id, {})
-            todos = sorted(docs_map.values(), key=lambda d: str(d["id"]))
+            todos = list(docs_map.values())
             if status_revisao:
                 todos = [d for d in todos if d.get("statusRevisao") == status_revisao]
 
         if terceirizada_id_filtro:
-            usou_paginacao_nativa = False
             if self.db is not None:
                 trb_col = (
                     self._tenant_ref()
@@ -695,19 +684,17 @@ class TrabalhadoresRepositorio:
                 }
             todos = [d for d in todos if d.get("trabalhadorId") in trb_ids_terc]
 
-        if usou_paginacao_nativa and todos:
-            itens_fatia = todos[:limite]
-            proximo_cursor = itens_fatia[-1]["id"] if len(todos) > limite else None
-        else:
-            inicio = 0
-            if cursor:
-                for i, item in enumerate(todos):
-                    if item["id"] == cursor:
-                        inicio = i + 1
-                        break
+        todos.sort(key=lambda d: (str(d.get("enviadoEm", "")), str(d.get("id", ""))))
 
-            itens_fatia = todos[inicio : inicio + limite]
-            proximo_cursor = itens_fatia[-1]["id"] if inicio + limite < len(todos) else None
+        inicio = 0
+        if cursor:
+            for i, item in enumerate(todos):
+                if item["id"] == cursor:
+                    inicio = i + 1
+                    break
+
+        itens_fatia = todos[inicio : inicio + limite]
+        proximo_cursor = itens_fatia[-1]["id"] if inicio + limite < len(todos) else None
 
         resultado = [self._montar_documento(d) for d in itens_fatia]
         return resultado, proximo_cursor
@@ -758,6 +745,47 @@ class TrabalhadoresRepositorio:
             return None
         return self._montar_documento(dados)
 
+    def _existe_documento_pendente_duplicado(
+        self,
+        trabalhador_id: str,
+        tipo_documento_id: str,
+        sha256: str,
+    ) -> bool:
+        """Verifica se já existe documento PENDENTE idêntico (trabalhador, tipo, sha256)."""
+        docs_candidatos: list[dict[str, Any]] = []
+        if self.db is not None:
+            sub_col = (
+                self._tenant_ref()
+                .collection("trabalhadores")
+                .document(trabalhador_id)
+                .collection("documentos")
+            )
+            docs_candidatos = [doc for d in sub_col.stream() if (doc := d.to_dict()) is not None]
+            if not docs_candidatos:
+                col_t = (
+                    self._tenant_ref()
+                    .collection("documentos")
+                    .where("trabalhadorId", "==", trabalhador_id)
+                )
+                docs_candidatos = [doc for d in col_t.stream() if (doc := d.to_dict()) is not None]
+
+        elif get_settings().app_env == "local":
+            docs_candidatos = [
+                d
+                for d in _BANCO_DOCUMENTOS.get(self.tenant_id, {}).values()
+                if d.get("trabalhadorId") == trabalhador_id
+            ]
+
+        for doc in docs_candidatos:
+            if doc.get("tipoDocumentoId") != tipo_documento_id:
+                continue
+            if doc.get("statusRevisao") != "PENDENTE":
+                continue
+            arquivo = doc.get("arquivo")
+            if isinstance(arquivo, dict) and arquivo.get("sha256") == sha256:
+                return True
+        return False
+
     def criar_documento(
         self,
         trabalhador_id: str,
@@ -767,6 +795,13 @@ class TrabalhadoresRepositorio:
         arquivo_meta: ArquivoMetadados,
         conteudo: bytes | None = None,
     ) -> Documento:
+        if self._existe_documento_pendente_duplicado(
+            trabalhador_id=trabalhador_id,
+            tipo_documento_id=tipo_documento_id,
+            sha256=arquivo_meta.sha256,
+        ):
+            raise conflito("Já existe um documento pendente idêntico para este trabalhador e tipo.")
+
         doc_id = f"doc_{uuid.uuid4().hex[:8]}"
         agora = datetime.datetime.now(UTC).isoformat()
         extensao: Any = "jpg" if arquivo_meta.contentType == "image/jpeg" else "pdf"
