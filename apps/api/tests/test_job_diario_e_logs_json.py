@@ -13,10 +13,11 @@ Cobre:
 
 from __future__ import annotations
 
+import copy
 import datetime
 import json
 import logging
-from typing import Literal
+from typing import Any, Literal
 from unittest.mock import MagicMock
 
 import pytest
@@ -28,10 +29,14 @@ from habilita.comum.auth import extrair_usuario
 from habilita.comum.erros import AppException
 from habilita.config import Settings
 from habilita.jobs.rotas import _BANCO_ALERTAS, _calcular_situacao_e_marco
-from habilita.trabalhadores.repositorio import _BANCO_DOCUMENTOS, TrabalhadoresRepositorio
+from habilita.trabalhadores.repositorio import (
+    _BANCO_DOCUMENTOS,
+    _BANCO_TRABALHADORES,
+    TrabalhadoresRepositorio,
+)
 from habilita.trabalhadores.schemas import ArquivoMetadados
 
-from .conftest import TNT_ALFA, TRB_ALFA_1
+from .conftest import CTR_ALFA_1, TNT_ALFA, TRB_ALFA_1
 
 
 # -----------------------------------------------------------------------------
@@ -296,3 +301,280 @@ def test_issue_114_token_invalido_nao_vaza_texto_excecao_firebase(
     assert exc_info.value.status_code == 401
     assert exc_info.value.detail == "Token inválido ou expirado."
     assert detalhe_sensivel not in str(exc_info.value.detail)
+
+
+# -----------------------------------------------------------------------------
+# H15.CA1 / H15.CA2 / H15.CA3 (HB-07 / #116) - Transição de semáforo e idempotência
+# -----------------------------------------------------------------------------
+def test_h15_ca1_ca2_ca3_transicao_semaforo_e_idempotencia(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """J4 transita semáforo VERDE -> AMARELO -> VERMELHO mantendo idempotência no mesmo dia."""
+    token_job = "job-token-teste-transicao-semaforo-j4"  # noqa: S105
+    monkeypatch.setenv("JOB_TOKEN", token_job)
+    headers_job = {"Authorization": f"Bearer {token_job}"}
+
+    snapshot_trb = copy.deepcopy(_BANCO_TRABALHADORES)
+    snapshot_docs = copy.deepcopy(_BANCO_DOCUMENTOS)
+    snapshot_alertas = copy.deepcopy(_BANCO_ALERTAS)
+
+    trb_id = "trb_j4_transicao"
+    try:
+        _BANCO_TRABALHADORES.setdefault(TNT_ALFA, {})[trb_id] = {
+            "id": trb_id,
+            "terceirizadaId": "ter_alfa_1",
+            "nome": "Trabalhador Transição J4",
+            "cpfMascarado": "***.999.001-**",
+            "cpfHash": "hash_ficticio_j4_transicao",
+            "ativo": True,
+            "alocacoes": [CTR_ALFA_1],
+        }
+        docs_alfa = _BANCO_DOCUMENTOS.setdefault(TNT_ALFA, {})
+        for tipo_doc in ("tip_aso", "tip_nr10", "tip_nr35"):
+            doc_id = f"doc_j4_{tipo_doc}"
+            docs_alfa[doc_id] = {
+                "id": doc_id,
+                "trabalhadorId": trb_id,
+                "tipoDocumentoId": tipo_doc,
+                "validoAte": "2026-12-30",
+                "statusRevisao": "APROVADO",
+                "enviadoEm": "2026-10-01T10:00:00Z",
+                "dataEmissao": "2026-01-01",
+            }
+        _BANCO_ALERTAS.setdefault(TNT_ALFA, {}).clear()
+
+        repo_trb = TrabalhadoresRepositorio(tenant_id=TNT_ALFA, db=None)
+
+        # 1) D+40 (> 30 dias): semáforo VERDE e zero alertas para o trabalhador
+        resp_d40 = client.post(
+            "/internal/jobs/recalculo-vencimentos",
+            json={"dataReferencia": "2026-11-20"},
+            headers=headers_job,
+        )
+        assert resp_d40.status_code == 200
+        assert resp_d40.json()["status"] == "CONCLUIDO"
+        assert (
+            repo_trb.calcular_semaforo(
+                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2026, 11, 20)
+            ).semaforo
+            == "VERDE"
+        )
+        assert [
+            a for a in _BANCO_ALERTAS.get(TNT_ALFA, {}).values() if a["trabalhadorId"] == trb_id
+        ] == []
+
+        # 2) D+30 (<= 30 dias): transita para AMARELO e gera alertas uma única vez no dia
+        resp_d30_1 = client.post(
+            "/internal/jobs/recalculo-vencimentos",
+            json={"dataReferencia": "2026-11-30"},
+            headers=headers_job,
+        )
+        assert resp_d30_1.status_code == 200
+        assert resp_d30_1.json()["alertasCriados"] >= 3
+        assert (
+            repo_trb.calcular_semaforo(
+                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2026, 11, 30)
+            ).semaforo
+            == "AMARELO"
+        )
+        alertas_d30 = [
+            a for a in _BANCO_ALERTAS.get(TNT_ALFA, {}).values() if a["trabalhadorId"] == trb_id
+        ]
+        assert len(alertas_d30) == 3
+        assert all(a["tipo"] == "VENCE_EM_30_DIAS" for a in alertas_d30)
+
+        resp_d30_2 = client.post(
+            "/internal/jobs/recalculo-vencimentos",
+            json={"dataReferencia": "2026-11-30"},
+            headers=headers_job,
+        )
+        assert resp_d30_2.status_code == 200
+        assert resp_d30_2.json()["alertasCriados"] == 0
+        assert (
+            len(
+                [
+                    a
+                    for a in _BANCO_ALERTAS.get(TNT_ALFA, {}).values()
+                    if a["trabalhadorId"] == trb_id
+                ]
+            )
+            == 3
+        )
+        assert (
+            repo_trb.calcular_semaforo(
+                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2026, 11, 30)
+            ).semaforo
+            == "AMARELO"
+        )
+
+        # 3) D-1 (< 0 dias): transita para VERMELHO e registra alertas VENCIDO de forma idempotente
+        resp_dm1_1 = client.post(
+            "/internal/jobs/recalculo-vencimentos",
+            json={"dataReferencia": "2026-12-31"},
+            headers=headers_job,
+        )
+        assert resp_dm1_1.status_code == 200
+        assert resp_dm1_1.json()["alertasCriados"] >= 3
+        assert (
+            repo_trb.calcular_semaforo(
+                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2026, 12, 31)
+            ).semaforo
+            == "VERMELHO"
+        )
+        alertas_dm1 = [
+            a
+            for a in _BANCO_ALERTAS.get(TNT_ALFA, {}).values()
+            if a["trabalhadorId"] == trb_id and a["tipo"] == "VENCIDO"
+        ]
+        assert len(alertas_dm1) == 3
+
+        resp_dm1_2 = client.post(
+            "/internal/jobs/recalculo-vencimentos",
+            json={"dataReferencia": "2026-12-31"},
+            headers=headers_job,
+        )
+        assert resp_dm1_2.status_code == 200
+        assert resp_dm1_2.json()["alertasCriados"] == 0
+        assert (
+            len(
+                [
+                    a
+                    for a in _BANCO_ALERTAS.get(TNT_ALFA, {}).values()
+                    if a["trabalhadorId"] == trb_id
+                ]
+            )
+            == 6
+        )
+        assert (
+            repo_trb.calcular_semaforo(
+                CTR_ALFA_1, trb_id, data_referencia=datetime.date(2026, 12, 31)
+            ).semaforo
+            == "VERMELHO"
+        )
+    finally:
+        _BANCO_TRABALHADORES.clear()
+        _BANCO_TRABALHADORES.update(snapshot_trb)
+        _BANCO_DOCUMENTOS.clear()
+        _BANCO_DOCUMENTOS.update(snapshot_docs)
+        _BANCO_ALERTAS.clear()
+        _BANCO_ALERTAS.update(snapshot_alertas)
+
+
+# -----------------------------------------------------------------------------
+# DO-13 (#96) - Expurgo automático de documentos após 90 dias no job diário
+# -----------------------------------------------------------------------------
+def test_do13_expurgo_90_dias_remove_vencido_e_preserva_valido(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DO-13: job diário expurga arquivo vencido e preserva os demais."""
+    token_job = "job-token-teste-expurgo-90-dias-do13"  # noqa: S105
+    monkeypatch.setenv("JOB_TOKEN", token_job)
+    headers_job = {"Authorization": f"Bearer {token_job}"}
+
+    caminho_expirado = (
+        f"tenants/{TNT_ALFA}/trabalhadores/{TRB_ALFA_1}/documentos/"
+        "doc_expurgo_vencido/11111111-1111-1111-1111-111111111111.pdf"
+    )
+    caminho_futuro = (
+        f"tenants/{TNT_ALFA}/trabalhadores/{TRB_ALFA_1}/documentos/"
+        "doc_expurgo_futuro/22222222-2222-2222-2222-222222222222.pdf"
+    )
+    caminho_ativo = (
+        f"tenants/{TNT_ALFA}/trabalhadores/{TRB_ALFA_1}/documentos/"
+        "doc_ativo_sem_expurgo/33333333-3333-3333-3333-333333333333.pdf"
+    )
+    objetos_bucket: set[str] = {caminho_expirado, caminho_futuro, caminho_ativo}
+    chamadas_exclusao: list[str] = []
+
+    class StorageSpy:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.tenant_id = kwargs.get("tenant_id", TNT_ALFA)
+
+        def excluir(
+            self,
+            caminho: str | None = None,
+            *_args: Any,
+            **_kwargs: Any,
+        ) -> None:
+            if caminho:
+                chamadas_exclusao.append(caminho)
+                objetos_bucket.discard(caminho)
+
+    monkeypatch.setattr("habilita.jobs.rotas.SupabaseArmazenamento", StorageSpy)
+
+    snapshot_docs = copy.deepcopy(_BANCO_DOCUMENTOS)
+    snapshot_alertas = copy.deepcopy(_BANCO_ALERTAS)
+
+    try:
+        docs_alfa = _BANCO_DOCUMENTOS.setdefault(TNT_ALFA, {})
+        docs_alfa["doc_expurgo_vencido"] = {
+            "id": "doc_expurgo_vencido",
+            "trabalhadorId": TRB_ALFA_1,
+            "tipoDocumentoId": "tip_aso",
+            "validoAte": "2026-08-01",
+            "statusRevisao": "REJEITADO",
+            "enviadoEm": "2026-07-15T10:00:00Z",
+            "expurgoPrevistoEm": "2026-11-30T00:00:00Z",
+            "arquivo": {
+                "caminho": caminho_expirado,
+                "contentType": "application/pdf",
+                "tamanhoBytes": 1024,
+            },
+        }
+        docs_alfa["doc_expurgo_futuro"] = {
+            "id": "doc_expurgo_futuro",
+            "trabalhadorId": TRB_ALFA_1,
+            "tipoDocumentoId": "tip_nr10",
+            "validoAte": "2026-09-10",
+            "statusRevisao": "REJEITADO",
+            "enviadoEm": "2026-08-10T10:00:00Z",
+            "expurgoPrevistoEm": "2026-12-09T00:00:00Z",
+            "arquivo": {
+                "caminho": caminho_futuro,
+                "contentType": "application/pdf",
+                "tamanhoBytes": 1024,
+            },
+        }
+        docs_alfa["doc_ativo_sem_expurgo"] = {
+            "id": "doc_ativo_sem_expurgo",
+            "trabalhadorId": TRB_ALFA_1,
+            "tipoDocumentoId": "tip_nr35",
+            "validoAte": "2027-06-01",
+            "statusRevisao": "APROVADO",
+            "enviadoEm": "2026-11-01T10:00:00Z",
+            "arquivo": {
+                "caminho": caminho_ativo,
+                "contentType": "application/pdf",
+                "tamanhoBytes": 1024,
+            },
+        }
+
+        resp = client.post(
+            "/internal/jobs/recalculo-vencimentos",
+            json={"dataReferencia": "2026-12-01"},
+            headers=headers_job,
+        )
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "CONCLUIDO"
+
+        assert caminho_expirado in chamadas_exclusao
+        assert caminho_expirado not in objetos_bucket
+        assert caminho_futuro in objetos_bucket
+        assert caminho_ativo in objetos_bucket
+
+        # Segunda execução no mesmo dia permanece idempotente e sem falhas
+        resp_2 = client.post(
+            "/internal/jobs/recalculo-vencimentos",
+            json={"dataReferencia": "2026-12-01"},
+            headers=headers_job,
+        )
+        assert resp_2.status_code == 200
+        assert caminho_futuro in objetos_bucket
+        assert caminho_ativo in objetos_bucket
+    finally:
+        _BANCO_DOCUMENTOS.clear()
+        _BANCO_DOCUMENTOS.update(snapshot_docs)
+        _BANCO_ALERTAS.clear()
+        _BANCO_ALERTAS.update(snapshot_alertas)
