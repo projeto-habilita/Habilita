@@ -134,6 +134,16 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: vercel build --prod --token="${VERCEL_TOKEN}"
 
+      - name: Validar função serverless gerada antes do deploy
+        working-directory: /tmp/habilita-api-deploy
+        run: |
+          set -euo pipefail
+          if ! find .vercel/output/functions -maxdepth 2 -name "*.func" -type d | grep -q .; then
+            echo "::error::Nenhuma função serverless (.func) encontrada em .vercel/output/functions após vercel build --prod. Deploy abortado para evitar publicação em 404."
+            exit 1
+          fi
+          echo "Função serverless validada em .vercel/output/functions."
+
       - name: Publicar em produção na Vercel (vercel deploy --prebuilt --prod)
         working-directory: /tmp/habilita-api-deploy
         env:
