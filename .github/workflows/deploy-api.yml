@@ -26,6 +26,9 @@ jobs:
     name: deploy-prod
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      deployment_url: ${{ steps.deploy.outputs.deployment_url }}
+      deployed_sha: ${{ steps.meta.outputs.sha }}
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' &&
@@ -34,6 +37,13 @@ jobs:
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main')
     steps:
+      - name: Identificar SHA publicado
+        id: meta
+        run: |
+          set -euo pipefail
+          SHA="${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
       - name: Checkout (commit validado pelo CI)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -145,9 +155,132 @@ jobs:
           echo "Função serverless validada em .vercel/output/functions."
 
       - name: Publicar em produção na Vercel (vercel deploy --prebuilt --prod)
+        id: deploy
         working-directory: /tmp/habilita-api-deploy
         env:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: vercel deploy --prebuilt --prod --token="${VERCEL_TOKEN}"
+        run: |
+          set -euo pipefail
+          DEPLOY_URL="$(vercel deploy --prebuilt --prod --token="${VERCEL_TOKEN}" | tail -n 1 | tr -d '[:space:]')"
+          if [ -z "${DEPLOY_URL}" ]; then
+            echo "::error::Não foi possível capturar a URL de deploy retornada pela Vercel."
+            exit 1
+          fi
+          echo "Deployment URL: ${DEPLOY_URL}"
+          echo "deployment_url=${DEPLOY_URL}" >> "$GITHUB_OUTPUT"
+
+  smoke:
+    name: smoke-pos-deploy
+    needs: deploy-prod
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validar disponibilidade, prontidão, auth e CORS da API publicada (DO-09)
+        env:
+          API_URL: ${{ vars.API_URL }}
+          DEPLOYED_SHA: ${{ needs.deploy-prod.outputs.deployed_sha }}
+          DEPLOYMENT_URL: ${{ needs.deploy-prod.outputs.deployment_url }}
+        run: |
+          set -euo pipefail
+          BASE_URL="${API_URL%/}"
+          if [ -z "${BASE_URL}" ]; then
+            echo "::error::Variável obrigatória API_URL não configurada em Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+          python3 - << 'EOF'
+          import json
+          import os
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+          from datetime import datetime, timezone
+
+          base_url = os.environ["API_URL"].rstrip("/")
+          deployed_sha = os.environ["DEPLOYED_SHA"]
+          deployment_url = os.environ["DEPLOYMENT_URL"]
+
+          def req(method: str, path: str, headers: dict[str, str] | None = None, retries: int = 3) -> tuple[int, dict[str, str], str]:
+              url = f"{base_url}{path}"
+              last_err: Exception | None = None
+              for tentativa in range(1, retries + 1):
+                  request = urllib.request.Request(url, method=method, headers=headers or {})
+                  try:
+                      with urllib.request.urlopen(request, timeout=20) as resp:
+                          body = resp.read().decode("utf-8", errors="replace")
+                          hdrs = {k.lower(): v for k, v in resp.headers.items()}
+                          return resp.status, hdrs, body
+                  except urllib.error.HTTPError as exc:
+                      body = exc.read().decode("utf-8", errors="replace")
+                      hdrs = {k.lower(): v for k, v in exc.headers.items()}
+                      if exc.code >= 500 and tentativa < retries:
+                          time.sleep(5)
+                          continue
+                      return exc.code, hdrs, body
+                  except Exception as exc:
+                      last_err = exc
+                      if tentativa < retries:
+                          time.sleep(5)
+                          continue
+                      raise RuntimeError(f"Falha ao chamar {method} {url}: {last_err}") from exc
+              raise RuntimeError(f"Falha ao chamar {method} {url}: {last_err}")
+
+          # 1. /healthz -> 200 {"status": "ok"}
+          st_h, _, body_h = req("GET", "/healthz")
+          assert st_h == 200 and json.loads(body_h).get("status") == "ok", f"/healthz falhou: {st_h} {body_h}"
+
+          # 2. /readyz -> 200 {"status": "ok"}
+          st_r, _, body_r = req("GET", "/readyz")
+          assert st_r == 200 and json.loads(body_r).get("status") == "ok", f"/readyz falhou: {st_r} {body_r}"
+
+          # 3. /me sem token -> 401
+          st_me, _, body_me = req("GET", "/me", retries=1)
+          assert st_me == 401, f"/me sem token deveria retornar 401, retornou {st_me}: {body_me}"
+
+          # 4. CORS permitida (.web.app) -> 200 com Access-Control-Allow-Origin exato
+          st_c_ok, hdr_ok, _ = req(
+              "OPTIONS",
+              "/healthz",
+              headers={"Origin": "https://habilita-eb7ca.web.app", "Access-Control-Request-Method": "GET"},
+              retries=1,
+          )
+          allow_origin = hdr_ok.get("access-control-allow-origin")
+          assert st_c_ok == 200 and allow_origin == "https://habilita-eb7ca.web.app", (
+              f"CORS permitida falhou: status={st_c_ok}, allow-origin={allow_origin!r}"
+          )
+
+          # 5. CORS desconhecida -> 400 e sem Access-Control-Allow-Origin
+          st_c_bad, hdr_bad, _ = req(
+              "OPTIONS",
+              "/healthz",
+              headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "GET"},
+              retries=1,
+          )
+          assert st_c_bad == 400 and "access-control-allow-origin" not in hdr_bad, (
+              f"CORS desconhecida não foi recusada corretamente: status={st_c_bad}, headers={hdr_bad}"
+          )
+
+          timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+          resumo = (
+              f"## Smoke pós-deploy da API (`DO-09`)\n\n"
+              f"- **Commit publicado:** `{deployed_sha}`\n"
+              f"- **Deployment Vercel:** {deployment_url}\n"
+              f"- **URL pública:** {base_url}\n"
+              f"- **Verificado em:** {timestamp}\n\n"
+              f"| Checagem | Resultado |\n"
+              f"|---|---|\n"
+              f"| `GET /healthz` | `200` (`status=ok`) |\n"
+              f"| `GET /readyz` | `200` (`status=ok`) |\n"
+              f"| `GET /me` sem token | `401` |\n"
+              f"| CORS (`https://habilita-eb7ca.web.app`) | `200` (`allow-origin` exato) |\n"
+              f"| CORS (`https://evil.example`) | `400` (recusada) |\n"
+          )
+          print(resumo)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(resumo)
+          EOF
