@@ -450,7 +450,7 @@ class ConformidadeRepositorio:
                 continue
             filtrados.append(reg)
 
-        filtrados.sort(key=lambda r: (r.dataHora, r.id))
+        filtrados.sort(key=lambda r: (r.dataHora, r.id), reverse=True)
         inicio = 0
         if cursor:
             for i, item in enumerate(filtrados):

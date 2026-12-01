@@ -443,6 +443,15 @@ def test_h20_h21_auditoria_periodo_maximo_31_dias_filtro_acao_e_isolamento(
         ).status_code
         == 200
     )
+    time.sleep(0.02)
+    assert (
+        client.put(
+            f"/contratos/{ctr_id}/exigencias",
+            json={"tipoDocumentoIds": ["tip_aso", "tip_nr10"]},
+            headers=headers_admin_alfa,
+        ).status_code
+        == 200
+    )
 
     hoje = datetime.datetime.now(UTC).date()
     de_ok = (hoje - datetime.timedelta(days=5)).isoformat()
@@ -454,9 +463,12 @@ def test_h20_h21_auditoria_periodo_maximo_31_dias_filtro_acao_e_isolamento(
     )
     assert resp_ok.status_code == 200
     itens = resp_ok.json()["itens"]
-    assert len(itens) >= 1
+    assert len(itens) >= 2
     assert itens[0]["acao"] == "MATRIZ_EXIGENCIAS_ALTERADA"
     assert itens[0]["recurso"] == {"tipo": "contrato", "id": ctr_id}
+    assert itens[0]["dataHora"] >= itens[1]["dataHora"]
+    assert itens[0]["detalhes"]["versaoNova"] == 2
+    assert itens[1]["detalhes"]["versaoNova"] == 1
 
     # Tenant Beta não enxerga eventos de Alfa
     resp_beta = client.get(
