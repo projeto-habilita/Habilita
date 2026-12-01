@@ -184,6 +184,7 @@ services:
     volumes:
       # Código-fonte e testes (somente leitura): recarga automática e execução de testes.
       - ./apps/api/app.py:/app/app.py:ro
+      - ./apps/api/vercel.json:/app/vercel.json:ro
       - ./apps/api/src:/app/src:ro
       - ./apps/api/tests:/app/tests:ro
       - ./infra/firestore:/app/infra/firestore:ro

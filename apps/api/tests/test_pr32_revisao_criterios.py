@@ -29,14 +29,18 @@ PDF = b"%PDF-1.4 teste de criterio"
 
 
 def _upload(
-    client: TestClient, headers: dict[str, str], valido_ate: str, data_emissao: str | None
+    client: TestClient,
+    headers: dict[str, str],
+    valido_ate: str,
+    data_emissao: str | None,
+    conteudo: bytes = PDF,
 ) -> int:
     dados = {"tipoDocumentoId": "tip_aso", "validoAte": valido_ate}
     if data_emissao is not None:
         dados["dataEmissao"] = data_emissao
     resp = client.post(
         f"/trabalhadores/{TRB_ALFA_1}/documentos",
-        files={"arquivo": ("doc.pdf", io.BytesIO(PDF), "application/pdf")},
+        files={"arquivo": ("doc.pdf", io.BytesIO(conteudo), "application/pdf")},
         data=dados,
         headers=headers,
     )
@@ -128,7 +132,7 @@ def test_h03_ca2_motivo_so_com_espacos_retorna_400(
 ) -> None:
     resp_doc = client.post(
         f"/trabalhadores/{TRB_ALFA_1}/documentos",
-        files={"arquivo": ("doc.pdf", io.BytesIO(PDF), "application/pdf")},
+        files={"arquivo": ("doc.pdf", io.BytesIO(b"%PDF-1.4 motivo espacos"), "application/pdf")},
         data={"tipoDocumentoId": "tip_aso", "validoAte": "2027-12-31"},
         headers=headers_terceirizada_1_alfa,
     )
@@ -166,7 +170,16 @@ def test_h02_upload_data_em_formato_invalido_retorna_400(
 def test_h02_upload_datas_validas_continua_201(
     client: TestClient, headers_terceirizada_1_alfa: dict[str, str]
 ) -> None:
-    assert _upload(client, headers_terceirizada_1_alfa, "2027-06-30", "2026-06-30") == 201
+    assert (
+        _upload(
+            client,
+            headers_terceirizada_1_alfa,
+            "2027-06-30",
+            "2026-06-30",
+            conteudo=b"%PDF-1.4 datas validas",
+        )
+        == 201
+    )
 
 
 # -----------------------------------------------------------------------------
@@ -327,7 +340,9 @@ def test_h13_ca3_aprovar_documento_com_valido_ate_anterior_data_emissao_retorna_
     """H13.CA3 (RN-09): aprovar corrigindo validoAte < dataEmissao retorna 400."""
     resp_up = client.post(
         f"/trabalhadores/{TRB_ALFA_1}/documentos",
-        files={"arquivo": ("aso.pdf", io.BytesIO(PDF), "application/pdf")},
+        files={
+            "arquivo": ("aso.pdf", io.BytesIO(b"%PDF-1.4 h13 ca3 aprovacao"), "application/pdf")
+        },
         data={
             "tipoDocumentoId": "tip_aso",
             "dataEmissao": "2026-06-10",

@@ -741,32 +741,61 @@ def test_contrato_schemas_j2_j3_trabalhadores_documentos(
     assert resp_rej.json()["motivoRejeicao"] is not None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Divergência de contrato: schema Pendencia retorna 'tipoNome' em "
-        "src/habilita/trabalhadores/schemas.py, mas openapi.yaml exige 'tipoDocumentoNome'."
-    ),
-)
 def test_contrato_schema_pendencia_usa_tipo_documento_nome(
     client: TestClient,
+    headers_admin_alfa: dict[str, str],
     headers_terceirizada_1_alfa: dict[str, str],
 ) -> None:
     """Alocação com pendência deve expor `tipoDocumentoNome` conforme schema `Pendencia`."""
-    resp = client.get(f"/trabalhadores/{TRB_ALFA_1}", headers=headers_terceirizada_1_alfa)
+    resp_trb = client.post(
+        "/trabalhadores",
+        json={
+            "nome": "Trab Pendencia Contrato",
+            "cpf": _gerar_cpf_valido("900000102"),
+            "terceirizadaId": TER_ALFA_1,
+        },
+        headers=headers_admin_alfa,
+    )
+    assert resp_trb.status_code == 201
+    trb_id = resp_trb.json()["id"]
+
+    resp_ctr = client.post(
+        "/contratos",
+        json={
+            "identificador": "CTR-PEND-CONTRATO-01",
+            "terceirizadaId": TER_ALFA_1,
+            "dataInicio": "2026-01-01",
+            "dataFim": "2027-12-31",
+        },
+        headers=headers_admin_alfa,
+    )
+    assert resp_ctr.status_code == 201
+    ctr_id = resp_ctr.json()["id"]
+
+    assert (
+        client.put(
+            f"/contratos/{ctr_id}/exigencias",
+            json={"tipoDocumentoIds": ["tip_aso"]},
+            headers=headers_admin_alfa,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/contratos/{ctr_id}/alocacoes",
+            json={"trabalhadorId": trb_id},
+            headers=headers_admin_alfa,
+        ).status_code
+        == 201
+    )
+
+    resp = client.get(f"/trabalhadores/{trb_id}", headers=headers_terceirizada_1_alfa)
     assert resp.status_code == 200
     alocacoes = resp.json()["alocacoes"]
     assert alocacoes and alocacoes[0]["pendencias"]
     assert "tipoDocumentoNome" in alocacoes[0]["pendencias"][0]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Divergência de contrato: GET /documentos usa query param 'statusRevisao' no FastAPI "
-        "em vez de 'status' especificado no openapi.yaml."
-    ),
-)
 def test_contrato_get_documentos_filtra_por_query_param_status(
     client: TestClient,
     headers_analista_alfa: dict[str, str],

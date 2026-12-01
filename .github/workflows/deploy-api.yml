@@ -71,6 +71,7 @@ jobs:
         with:
           version: "0.13.1"
           python-version: "3.12"
+          enable-cache: false
 
       - name: Instalar Vercel CLI (versão fixa)
         run: npm install --global vercel@68.0.0
@@ -80,7 +81,7 @@ jobs:
           set -euo pipefail
           rm -rf /tmp/habilita-api-deploy
           mkdir -p /tmp/habilita-api-deploy
-          cp apps/api/app.py apps/api/pyproject.toml apps/api/uv.lock /tmp/habilita-api-deploy/
+          cp apps/api/app.py apps/api/vercel.json apps/api/pyproject.toml apps/api/uv.lock /tmp/habilita-api-deploy/
           cp -r apps/api/src /tmp/habilita-api-deploy/src
 
       - name: Baixar configuração do projeto (vercel pull)
@@ -132,6 +133,16 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: vercel build --prod --token="${VERCEL_TOKEN}"
+
+      - name: Validar função serverless gerada antes do deploy
+        working-directory: /tmp/habilita-api-deploy
+        run: |
+          set -euo pipefail
+          if ! find .vercel/output/functions -maxdepth 2 -name "*.func" -type d | grep -q .; then
+            echo "::error::Nenhuma função serverless (.func) encontrada em .vercel/output/functions após vercel build --prod. Deploy abortado para evitar publicação em 404."
+            exit 1
+          fi
+          echo "Função serverless validada em .vercel/output/functions."
 
       - name: Publicar em produção na Vercel (vercel deploy --prebuilt --prod)
         working-directory: /tmp/habilita-api-deploy

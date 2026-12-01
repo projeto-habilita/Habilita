@@ -26,6 +26,7 @@ from habilita.armazenamento import (
     construir_caminho,
 )
 from habilita.cadastros.repositorio import CadastrosRepositorio
+from habilita.cadastros.schemas import Contrato
 from habilita.comum.erros import (
     conflito,
     recurso_nao_encontrado,
@@ -188,14 +189,26 @@ class TrabalhadoresRepositorio:
         limite: int = 20,
         cursor: str | None = None,
     ) -> tuple[list[Trabalhador], str | None]:
+        usou_paginacao_nativa = False
+        todos: list[dict[str, Any]] = []
         if self.db is not None:
             col = self._tenant_ref().collection("trabalhadores")
             if terceirizada_id_filtro:
-                query = col.where("terceirizadaId", "==", terceirizada_id_filtro).order_by("id")
+                query: Any = col.where("terceirizadaId", "==", terceirizada_id_filtro).order_by(
+                    "id"
+                )
             else:
                 query = col.order_by("id")
-            todos = [d.to_dict() for d in query.stream()]
-            if not todos and get_settings().app_env == "local":
+
+            if callable(getattr(type(query), "start_after", None)):
+                if cursor:
+                    query = query.start_after({"id": cursor})
+                query = query.limit(limite + 1)
+                usou_paginacao_nativa = True
+
+            todos = [doc for d in query.stream() if (doc := d.to_dict()) is not None]
+            if not todos and not cursor and get_settings().app_env == "local":
+                usou_paginacao_nativa = False
                 tenant_map = _BANCO_TRABALHADORES.get(self.tenant_id, {})
                 todos = sorted(tenant_map.values(), key=lambda t: str(t["id"]))
                 if terceirizada_id_filtro:
@@ -208,15 +221,19 @@ class TrabalhadoresRepositorio:
             if terceirizada_id_filtro:
                 todos = [t for t in todos if t["terceirizadaId"] == terceirizada_id_filtro]
 
-        inicio = 0
-        if cursor:
-            for i, item in enumerate(todos):
-                if item["id"] == cursor:
-                    inicio = i + 1
-                    break
+        if usou_paginacao_nativa and todos:
+            itens_fatia = todos[:limite]
+            proximo_cursor = itens_fatia[-1]["id"] if len(todos) > limite else None
+        else:
+            inicio = 0
+            if cursor:
+                for i, item in enumerate(todos):
+                    if item["id"] == cursor:
+                        inicio = i + 1
+                        break
 
-        itens_fatia = todos[inicio : inicio + limite]
-        proximo_cursor = itens_fatia[-1]["id"] if inicio + limite < len(todos) else None
+            itens_fatia = todos[inicio : inicio + limite]
+            proximo_cursor = itens_fatia[-1]["id"] if inicio + limite < len(todos) else None
 
         resultado = [
             Trabalhador(
@@ -251,8 +268,8 @@ class TrabalhadoresRepositorio:
         if terceirizada_id_filtro and dados_trb.get("terceirizadaId") != terceirizada_id_filtro:
             return None
 
-        # Documentos do trabalhador
-        docs_trb: list[Documento] = []
+        # Documentos do trabalhador (guarda os dicts brutos para reaproveitar em calcular_semaforo)
+        docs_brutos: list[dict[str, Any]] = []
         if self.db is not None:
             # Busca na subcoleção do trabalhador ou no tenant
             sub_col = (
@@ -264,9 +281,9 @@ class TrabalhadoresRepositorio:
             for d in sub_col.stream():
                 doc_snap = d.to_dict()
                 if doc_snap is not None:
-                    docs_trb.append(self._montar_documento(doc_snap))
+                    docs_brutos.append(doc_snap)
 
-            if not docs_trb:
+            if not docs_brutos:
                 t_docs = (
                     self._tenant_ref()
                     .collection("documentos")
@@ -276,40 +293,67 @@ class TrabalhadoresRepositorio:
                 for d in t_docs:
                     doc_snap = d.to_dict()
                     if doc_snap is not None:
-                        docs_trb.append(self._montar_documento(doc_snap))
+                        docs_brutos.append(doc_snap)
 
-        if not docs_trb and get_settings().app_env == "local":
+        if not docs_brutos and get_settings().app_env == "local":
             docs_map = _BANCO_DOCUMENTOS.get(self.tenant_id, {})
-            docs_trb = [
-                self._montar_documento(d)
-                for d in docs_map.values()
-                if d.get("trabalhadorId") == trabalhador_id
-            ]
+            docs_brutos = [d for d in docs_map.values() if d.get("trabalhadorId") == trabalhador_id]
+
+        docs_trb = [self._montar_documento(d) for d in docs_brutos]
+        docs_aprovados_dicts = [d for d in docs_brutos if d.get("statusRevisao") == "APROVADO"]
 
         # Alocações com semáforo dinâmico (lê o array no trabalhador e a subcoleção
         # canônica tenants/{tenantId}/contratos/{contratoId}/alocacoes/{trabalhadorId},
-        # sem usar collectionGroup, mantendo isolamento estrito por tenant).
+        # reaproveitando contratos e usando get_all para eliminar consultas N+1).
         alocs_ids = list(dados_trb.get("alocacoes", []))
+        contratos_dados: dict[str, dict[str, Any]] = {}
         if self.db is not None:
             contratos_col = self._tenant_ref().collection("contratos")
+            candidatos: list[str] = []
             for ctr_snap in contratos_col.stream():
                 ctr_id = ctr_snap.id
-                if ctr_id in alocs_ids:
-                    continue
-                aloc_snap = (
-                    contratos_col.document(ctr_id)
-                    .collection("alocacoes")
-                    .document(trabalhador_id)
-                    .get()
-                )
-                if aloc_snap.exists:
-                    alocs_ids.append(ctr_id)
+                ctr_dict = ctr_snap.to_dict()
+                if ctr_dict is not None:
+                    contratos_dados[ctr_id] = ctr_dict
+                if ctr_id not in alocs_ids:
+                    candidatos.append(ctr_id)
+
+            if candidatos:
+                aloc_refs = [
+                    contratos_col.document(ctr_id).collection("alocacoes").document(trabalhador_id)
+                    for ctr_id in candidatos
+                ]
+                if callable(getattr(type(self.db), "get_all", None)):
+                    for aloc_snap in self.db.get_all(aloc_refs):
+                        if aloc_snap.exists and aloc_snap.reference.parent.parent is not None:
+                            alocs_ids.append(aloc_snap.reference.parent.parent.id)
+                else:
+                    for ctr_id, aloc_ref in zip(candidatos, aloc_refs, strict=True):
+                        if aloc_ref.get().exists:
+                            alocs_ids.append(ctr_id)
+
+        alocs_ids = sorted(set(alocs_ids))
         if not alocs_ids and self.tenant_id == "tnt_alfa" and trabalhador_id == "trb_alfa_1":
             alocs_ids = ["ctr_alfa_1"]
         elif not alocs_ids and self.tenant_id == "tnt_beta" and trabalhador_id == "trb_beta_1":
             alocs_ids = ["ctr_beta_1"]
 
-        alocs_trb = [self.calcular_semaforo(ctr_id, trabalhador_id) for ctr_id in alocs_ids]
+        cad_repo = CadastrosRepositorio(tenant_id=self.tenant_id, db=self.db)
+        alocs_trb: list[Alocacao] = []
+        for ctr_id in alocs_ids:
+            contrato_pre = (
+                cad_repo.montar_contrato(contratos_dados[ctr_id])
+                if ctr_id in contratos_dados
+                else None
+            )
+            alocs_trb.append(
+                self.calcular_semaforo(
+                    ctr_id,
+                    trabalhador_id,
+                    contrato_precarregado=contrato_pre,
+                    docs_aprovados_precarregados=docs_aprovados_dicts,
+                )
+            )
 
         return TrabalhadorDetalhe(
             id=dados_trb["id"],
@@ -382,10 +426,16 @@ class TrabalhadoresRepositorio:
         contrato_id: str,
         trabalhador_id: str,
         data_referencia: datetime.date | None = None,
+        *,
+        contrato_precarregado: Contrato | None = None,
+        docs_aprovados_precarregados: list[dict[str, Any]] | None = None,
     ) -> Alocacao:
         """Calcula dinamicamente o semáforo de SST para uma alocação (RN-04 a RN-07)."""
-        cad_repo = CadastrosRepositorio(tenant_id=self.tenant_id, db=self.db)
-        contrato = cad_repo.obter_contrato(contrato_id)
+        if contrato_precarregado is not None:
+            contrato: Contrato | None = contrato_precarregado
+        else:
+            cad_repo = CadastrosRepositorio(tenant_id=self.tenant_id, db=self.db)
+            contrato = cad_repo.obter_contrato(contrato_id)
 
         hoje = data_referencia or datetime.datetime.now(UTC).date()
         agora = datetime.datetime.now(UTC).isoformat()
@@ -400,34 +450,38 @@ class TrabalhadoresRepositorio:
                 proximoVencimento=None,
             )
 
-        docs_trb: list[dict[str, Any]] = []
-        if self.db is not None:
-            sub_col = (
-                self._tenant_ref()
-                .collection("trabalhadores")
-                .document(trabalhador_id)
-                .collection("documentos")
-            )
-            docs_trb = [
-                d.to_dict() for d in sub_col.where("statusRevisao", "==", "APROVADO").stream()
-            ]
-            if not docs_trb:
-                t_docs = (
+        if docs_aprovados_precarregados is not None:
+            docs_trb = docs_aprovados_precarregados
+        else:
+            docs_trb = []
+            if self.db is not None:
+                sub_col = (
                     self._tenant_ref()
+                    .collection("trabalhadores")
+                    .document(trabalhador_id)
                     .collection("documentos")
-                    .where("trabalhadorId", "==", trabalhador_id)
-                    .where("statusRevisao", "==", "APROVADO")
-                    .stream()
                 )
-                docs_trb = [d.to_dict() for d in t_docs]
+                docs_trb = [
+                    d.to_dict() for d in sub_col.where("statusRevisao", "==", "APROVADO").stream()
+                ]
+                if not docs_trb:
+                    t_docs = (
+                        self._tenant_ref()
+                        .collection("documentos")
+                        .where("trabalhadorId", "==", trabalhador_id)
+                        .where("statusRevisao", "==", "APROVADO")
+                        .stream()
+                    )
+                    docs_trb = [d.to_dict() for d in t_docs]
 
-        if not docs_trb and get_settings().app_env == "local":
-            docs_map = _BANCO_DOCUMENTOS.get(self.tenant_id, {})
-            docs_trb = [
-                d
-                for d in docs_map.values()
-                if d.get("trabalhadorId") == trabalhador_id and d.get("statusRevisao") == "APROVADO"
-            ]
+            if not docs_trb and get_settings().app_env == "local":
+                docs_map = _BANCO_DOCUMENTOS.get(self.tenant_id, {})
+                docs_trb = [
+                    d
+                    for d in docs_map.values()
+                    if d.get("trabalhadorId") == trabalhador_id
+                    and d.get("statusRevisao") == "APROVADO"
+                ]
 
         pendencias: list[Pendencia] = []
         situacoes: list[str] = []
@@ -449,6 +503,7 @@ class TrabalhadoresRepositorio:
                 pendencias.append(
                     Pendencia(
                         tipoDocumentoId=tipo_id,
+                        tipoDocumentoNome=tipo_nome,
                         tipoNome=tipo_nome,
                         motivo="AUSENTE",
                     )
@@ -469,6 +524,7 @@ class TrabalhadoresRepositorio:
                 pendencias.append(
                     Pendencia(
                         tipoDocumentoId=tipo_id,
+                        tipoDocumentoNome=tipo_nome,
                         tipoNome=tipo_nome,
                         motivo="VENCIDO",
                     )
@@ -589,17 +645,15 @@ class TrabalhadoresRepositorio:
     ) -> tuple[list[Documento], str | None]:
         todos: list[dict[str, Any]] = []
         if self.db is not None:
-            col = self._tenant_ref().collection("documentos")
+            col: Any = self._tenant_ref().collection("documentos")
             if status_revisao:
                 col = col.where("statusRevisao", "==", status_revisao)
-            todos = [
-                doc_dict
-                for d in col.order_by("id").stream()
-                if (doc_dict := d.to_dict()) is not None
-            ]
+            query: Any = col.order_by("id")
+
+            todos = [doc_dict for d in query.stream() if (doc_dict := d.to_dict()) is not None]
 
             if not todos:
-                cg = self.db.collection_group("documentos")
+                cg: Any = self.db.collection_group("documentos")
                 if status_revisao:
                     cg = cg.where("statusRevisao", "==", status_revisao)
                 todos = [
@@ -612,9 +666,9 @@ class TrabalhadoresRepositorio:
             if get_settings().app_env != "local":
                 raise RuntimeError("Armazenamento em memória não é permitido fora de ENV=local.")
 
-        if not todos and get_settings().app_env == "local":
+        if self.db is None or (not todos and not cursor and get_settings().app_env == "local"):
             docs_map = _BANCO_DOCUMENTOS.setdefault(self.tenant_id, {})
-            todos = sorted(docs_map.values(), key=lambda d: str(d["id"]))
+            todos = list(docs_map.values())
             if status_revisao:
                 todos = [d for d in todos if d.get("statusRevisao") == status_revisao]
 
@@ -634,6 +688,8 @@ class TrabalhadoresRepositorio:
                     if trb["terceirizadaId"] == terceirizada_id_filtro
                 }
             todos = [d for d in todos if d.get("trabalhadorId") in trb_ids_terc]
+
+        todos.sort(key=lambda d: (str(d.get("enviadoEm", "")), str(d.get("id", ""))))
 
         inicio = 0
         if cursor:
@@ -694,6 +750,47 @@ class TrabalhadoresRepositorio:
             return None
         return self._montar_documento(dados)
 
+    def _existe_documento_pendente_duplicado(
+        self,
+        trabalhador_id: str,
+        tipo_documento_id: str,
+        sha256: str,
+    ) -> bool:
+        """Verifica se já existe documento PENDENTE idêntico (trabalhador, tipo, sha256)."""
+        docs_candidatos: list[dict[str, Any]] = []
+        if self.db is not None:
+            sub_col = (
+                self._tenant_ref()
+                .collection("trabalhadores")
+                .document(trabalhador_id)
+                .collection("documentos")
+            )
+            docs_candidatos = [doc for d in sub_col.stream() if (doc := d.to_dict()) is not None]
+            if not docs_candidatos:
+                col_t = (
+                    self._tenant_ref()
+                    .collection("documentos")
+                    .where("trabalhadorId", "==", trabalhador_id)
+                )
+                docs_candidatos = [doc for d in col_t.stream() if (doc := d.to_dict()) is not None]
+
+        elif get_settings().app_env == "local":
+            docs_candidatos = [
+                d
+                for d in _BANCO_DOCUMENTOS.get(self.tenant_id, {}).values()
+                if d.get("trabalhadorId") == trabalhador_id
+            ]
+
+        for doc in docs_candidatos:
+            if doc.get("tipoDocumentoId") != tipo_documento_id:
+                continue
+            if doc.get("statusRevisao") != "PENDENTE":
+                continue
+            arquivo = doc.get("arquivo")
+            if isinstance(arquivo, dict) and arquivo.get("sha256") == sha256:
+                return True
+        return False
+
     def criar_documento(
         self,
         trabalhador_id: str,
@@ -703,6 +800,13 @@ class TrabalhadoresRepositorio:
         arquivo_meta: ArquivoMetadados,
         conteudo: bytes | None = None,
     ) -> Documento:
+        if self._existe_documento_pendente_duplicado(
+            trabalhador_id=trabalhador_id,
+            tipo_documento_id=tipo_documento_id,
+            sha256=arquivo_meta.sha256,
+        ):
+            raise conflito("Já existe um documento pendente idêntico para este trabalhador e tipo.")
+
         doc_id = f"doc_{uuid.uuid4().hex[:8]}"
         agora = datetime.datetime.now(UTC).isoformat()
         extensao: Any = "jpg" if arquivo_meta.contentType == "image/jpeg" else "pdf"

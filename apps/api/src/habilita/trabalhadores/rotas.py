@@ -287,12 +287,20 @@ def listar_documentos(
         UsuarioAutenticado,
         Depends(exigir_papeis("admin_contratante", "analista_sst")),
     ],
-    statusRevisao: Annotated[str | None, Query()] = None,
+    status_filtro: Annotated[
+        Literal["PENDENTE", "APROVADO", "REJEITADO"] | None,
+        Query(alias="status"),
+    ] = None,
+    statusRevisao: Annotated[
+        Literal["PENDENTE", "APROVADO", "REJEITADO"] | None,
+        Query(deprecated=True),
+    ] = None,
     limite: Annotated[int, Query(ge=1, le=50)] = 20,
     cursor: Annotated[str | None, Query()] = None,
 ) -> Pagina[Documento]:
+    filtro_status = status_filtro or statusRevisao
     itens, proximo = repo.listar_documentos(
-        status_revisao=statusRevisao,
+        status_revisao=filtro_status,
         limite=limite,
         cursor=cursor,
     )
