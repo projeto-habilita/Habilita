@@ -38,6 +38,7 @@ from habilita.comum import firestore as firestore_mod
 from habilita.comum.auth import UsuarioAutenticado, extrair_usuario
 from habilita.comum.erros import AppException
 from habilita.config import Settings
+from habilita.jobs import rotas as jobs_rotas
 from habilita.trabalhadores.repositorio import TrabalhadoresRepositorio
 from habilita.trabalhadores.schemas import ArquivoMetadados, Documento, NovoTrabalhador
 
@@ -77,6 +78,16 @@ class _FakeQuery:
     def order_by(self, field: str) -> _FakeQuery:
         ordenados = sorted(self._items, key=lambda it: str(it[1].get(field, "")))
         return _FakeQuery(ordenados)
+
+    def start_after(self, field_values: dict[str, Any]) -> _FakeQuery:
+        if "id" not in field_values:
+            return self
+        cursor_id = str(field_values["id"])
+        for idx, (_doc_id, data, _path) in enumerate(self._items):
+            if str(data.get("id", "")) == cursor_id:
+                return _FakeQuery(self._items[idx + 1 :])
+        filtrados = [it for it in self._items if str(it[1].get("id", "")) > cursor_id]
+        return _FakeQuery(filtrados)
 
     def limit(self, n: int) -> _FakeQuery:
         return _FakeQuery(self._items[:n])
@@ -947,3 +958,199 @@ def test_h02_ca10_obter_trabalhador_le_alocacoes_da_subcolecao_contratos() -> No
     assert {a.contratoId for a in detalhe.alocacoes} == {"ctr_sub_1", "ctr_sub_2"}
     semaforos = {a.contratoId: a.semaforo for a in detalhe.alocacoes}
     assert semaforos == {"ctr_sub_1": "VERDE", "ctr_sub_2": "VERMELHO"}
+
+
+def test_hb04_issue_143_novo_vinculo_preserva_alocacoes_seed_reuso_e_job_j4(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HB-04 (#143): vínculo via API mantém alocações do seed, preserva reuso e atualiza J4."""
+    db = _FakeFirestoreDB()
+    t_ref = db.collection("tenants").document("tnt_alfa")
+    t_ref.set({"id": "tnt_alfa"})
+
+    # Trabalhador sem array 'alocacoes' no doc principal (modelo do seed)
+    t_ref.collection("trabalhadores").document("trb_alfa_1").set(
+        {
+            "id": "trb_alfa_1",
+            "terceirizadaId": "ter_alfa_1",
+            "nome": "Carlos Silva Santos",
+            "cpfMascarado": "***.000.001-**",
+            "ativo": True,
+        }
+    )
+
+    exigencias = [
+        {"id": "tdoc_aso", "nome": "ASO", "validadeMeses": 12},
+        {"id": "tdoc_nr35", "nome": "NR-35", "validadeMeses": 24},
+    ]
+    for ctr_id in ("ctr_alfa_1", "ctr_alfa_2", "ctr_novo_143"):
+        t_ref.collection("contratos").document(ctr_id).set(
+            {
+                "id": ctr_id,
+                "identificador": f"CTR-{ctr_id}",
+                "terceirizadaId": "ter_alfa_1",
+                "dataInicio": "2026-01-01",
+                "dataFim": "2027-12-31",
+                "vigente": True,
+                "versaoMatriz": 1,
+                "exigencias": exigencias,
+            }
+        )
+
+    # Alocações iniciais gravadas só na subcoleção pelo seed (sem campo no trabalhador)
+    for ctr_id in ("ctr_alfa_1", "ctr_alfa_2"):
+        t_ref.collection("contratos").document(ctr_id).collection("alocacoes").document(
+            "trb_alfa_1"
+        ).set({"trabalhadorId": "trb_alfa_1", "semaforo": "VERMELHO"})
+
+    # Documentos aprovados válidos em D+200 e D+400 relativos a 2026-12-01
+    doc_aso = {
+        "id": "doc_aso_143",
+        "trabalhadorId": "trb_alfa_1",
+        "tipoDocumentoId": "tdoc_aso",
+        "validoAte": "2027-06-30",
+        "statusRevisao": "APROVADO",
+        "situacaoValidade": "VALIDO",
+        "enviadoEm": "2026-11-01T10:00:00Z",
+    }
+    doc_nr35 = {
+        "id": "doc_nr35_143",
+        "trabalhadorId": "trb_alfa_1",
+        "tipoDocumentoId": "tdoc_nr35",
+        "validoAte": "2028-01-15",
+        "statusRevisao": "APROVADO",
+        "situacaoValidade": "VALIDO",
+        "enviadoEm": "2026-11-01T10:00:00Z",
+    }
+    for d in (doc_aso, doc_nr35):
+        t_ref.collection("documentos").document(d["id"]).set(d)
+        t_ref.collection("trabalhadores").document("trb_alfa_1").collection("documentos").document(
+            d["id"]
+        ).set(d)
+
+    repo = TrabalhadoresRepositorio(tenant_id="tnt_alfa", db=db)  # type: ignore[arg-type]
+
+    # Antes do novo vínculo: ambos os contratos do seed aparecem VERDE por reuso
+    antes = repo.obter_trabalhador("trb_alfa_1")
+    assert antes is not None
+    assert [a.contratoId for a in antes.alocacoes] == ["ctr_alfa_1", "ctr_alfa_2"]
+    assert all(a.semaforo == "VERDE" for a in antes.alocacoes)
+
+    # Vincula um 3º contrato via API sem enviar novos documentos (reuso RN-08)
+    nova_aloc = repo.vincular_alocacao("ctr_novo_143", "trb_alfa_1")
+    assert nova_aloc.semaforo == "VERDE"
+
+    # Os 3 contratos devem permanecer visíveis e VERDE após o vínculo via API
+    depois = repo.obter_trabalhador("trb_alfa_1")
+    assert depois is not None
+    assert [a.contratoId for a in depois.alocacoes] == [
+        "ctr_alfa_1",
+        "ctr_alfa_2",
+        "ctr_novo_143",
+    ]
+    assert all(a.semaforo == "VERDE" for a in depois.alocacoes)
+
+    # Job J4 recalcula todas as 3 alocações usando a mesma fonte canônica
+    monkeypatch.setattr(jobs_rotas, "obter_firestore_client", lambda: db)
+    docs_proc, alertas_criados = jobs_rotas.executar_recalculo_para_data(datetime.date(2026, 12, 1))
+    assert docs_proc == 2
+    assert alertas_criados == 0
+    for ctr_id in ("ctr_alfa_1", "ctr_alfa_2", "ctr_novo_143"):
+        aloc_salva = (
+            t_ref.collection("contratos")
+            .document(ctr_id)
+            .collection("alocacoes")
+            .document("trb_alfa_1")
+            .get()
+            .to_dict()
+        )
+        assert aloc_salva is not None
+        assert aloc_salva["semaforo"] == "VERDE"
+
+
+def test_hb10_issue_122_paginacao_nativa_limit_e_sem_n_mais_1_em_obter_trabalhador(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HB-10 (#122): paginação nativa por cursor com limit(limite+1) e 0 queries N+1 de contrato."""
+    db = _FakeFirestoreDB()
+    t_ref = db.collection("tenants").document("tnt_alfa")
+    t_ref.set({"id": "tnt_alfa"})
+
+    for i in range(1, 6):
+        tid = f"trb_p_{i:02d}"
+        cid = f"ctr_p_{i:02d}"
+        did = f"doc_p_{i:02d}"
+        t_ref.collection("trabalhadores").document(tid).set(
+            {
+                "id": tid,
+                "terceirizadaId": "ter_alfa_1",
+                "nome": f"Trab {i}",
+                "cpfMascarado": f"***.000.00{i}-**",
+                "ativo": True,
+            }
+        )
+        t_ref.collection("contratos").document(cid).set(
+            {
+                "id": cid,
+                "identificador": f"CTR-P-{i}",
+                "terceirizadaId": "ter_alfa_1",
+                "dataInicio": "2026-01-01",
+                "dataFim": "2026-12-31",
+                "vigente": True,
+                "versaoMatriz": 1,
+                "exigencias": [],
+            }
+        )
+        t_ref.collection("documentos").document(did).set(
+            {
+                "id": did,
+                "trabalhadorId": tid,
+                "tipoDocumentoId": "tip_aso",
+                "validoAte": "2027-12-31",
+                "statusRevisao": "PENDENTE",
+                "enviadoEm": "2026-11-01T10:00:00Z",
+            }
+        )
+
+    t_ref.collection("contratos").document("ctr_p_01").collection("alocacoes").document(
+        "trb_p_01"
+    ).set({"trabalhadorId": "trb_p_01"})
+    t_ref.collection("contratos").document("ctr_p_02").collection("alocacoes").document(
+        "trb_p_01"
+    ).set({"trabalhadorId": "trb_p_01"})
+
+    cad_repo = CadastrosRepositorio(tenant_id="tnt_alfa", db=db)  # type: ignore[arg-type]
+    trb_repo = TrabalhadoresRepositorio(tenant_id="tnt_alfa", db=db)  # type: ignore[arg-type]
+
+    # Paginação com start_after + limit(limite+1) para trabalhadores, contratos e documentos
+    trbs_1, c_trb = trb_repo.listar_trabalhadores(limite=2)
+    trbs_2, _ = trb_repo.listar_trabalhadores(limite=2, cursor=c_trb)
+    assert [t.id for t in trbs_1] == ["trb_p_01", "trb_p_02"]
+    assert c_trb == "trb_p_02"
+    assert [t.id for t in trbs_2] == ["trb_p_03", "trb_p_04"]
+
+    ctrs_1, c_ctr = cad_repo.listar_contratos(limite=2)
+    ctrs_2, _ = cad_repo.listar_contratos(limite=2, cursor=c_ctr)
+    assert [c.id for c in ctrs_1] == ["ctr_p_01", "ctr_p_02"]
+    assert c_ctr == "ctr_p_02"
+    assert [c.id for c in ctrs_2] == ["ctr_p_03", "ctr_p_04"]
+
+    docs_1, c_doc = trb_repo.listar_documentos(limite=2)
+    docs_2, _ = trb_repo.listar_documentos(limite=2, cursor=c_doc)
+    assert [d.id for d in docs_1] == ["doc_p_01", "doc_p_02"]
+    assert c_doc == "doc_p_02"
+    assert [d.id for d in docs_2] == ["doc_p_03", "doc_p_04"]
+
+    # obter_trabalhador não deve disparar N+1 consultas via CadastrosRepositorio.obter_contrato
+    chamadas_obter_contrato = 0
+
+    def _contar_obter_contrato(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal chamadas_obter_contrato
+        chamadas_obter_contrato += 1
+        raise AssertionError("obter_contrato não deveria ser chamado em obter_trabalhador")
+
+    monkeypatch.setattr(CadastrosRepositorio, "obter_contrato", _contar_obter_contrato)
+    detalhe = trb_repo.obter_trabalhador("trb_p_01")
+    assert detalhe is not None
+    assert [a.contratoId for a in detalhe.alocacoes] == ["ctr_p_01", "ctr_p_02"]
+    assert chamadas_obter_contrato == 0
