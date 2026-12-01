@@ -1,49 +1,49 @@
 # CODEOWNERS: define quem é dono (revisor padrão) de cada parte do repositório.
-# A revisão pelo dono é OBRIGATÓRIA porque a proteção da main tem "Require review from Code Owners"
+# A revisão do dono é uma indicação: a opção "Require review from Code Owners" está desligada
 # (ver https://projeto-habilita.github.io/habilita-docs/engenharia/configuracao-github/).
 # A ÚLTIMA regra que casar com o arquivo é a que vale.
-# Regra da equipe: todo caminho tem PELO MENOS 2 donos. Se o autor do PR for o único dono,
-# o PR nunca recebe a revisão do dono e fica travado.
+# Regra da equipe: todo caminho tem PELO MENOS 3 donos, para sempre haver quem revise
+# quando o autor do PR é um deles.
 #
 # Papéis: Tech Lead @osamuelleite | Backend @Gustavormq | Frontend @ArthurFeitosa05
 #         DevOps @pedrolmelo | QA @CauaRVeloso | PO @Lelafeta
 
 # Padrão: Tech Lead + DevOps
-*                       @osamuelleite @pedrolmelo
+*                       @osamuelleite @pedrolmelo @Gustavormq
 
 # Frontend
-/apps/web/              @ArthurFeitosa05 @osamuelleite
+/apps/web/              @ArthurFeitosa05 @osamuelleite @CauaRVeloso
 
 # API
-/apps/api/              @Gustavormq @osamuelleite
+/apps/api/              @Gustavormq @osamuelleite @pedrolmelo
 
 # Testes da API (QA é dono da estratégia de testes)
 /apps/api/tests/        @CauaRVeloso @Gustavormq @osamuelleite
 
 # Seed (dados de demonstração)
-/seed/                  @Gustavormq @pedrolmelo
+/seed/                  @Gustavormq @pedrolmelo @osamuelleite
 
 # Infraestrutura
-/infra/                 @pedrolmelo @osamuelleite
+/infra/                 @pedrolmelo @osamuelleite @Gustavormq
 
 # Automação, CI e regras para agentes de IA
-/.github/               @pedrolmelo @osamuelleite
-/docker-compose.yml     @pedrolmelo @osamuelleite
-/AGENTS.md              @pedrolmelo @osamuelleite
-/CLAUDE.md              @pedrolmelo @osamuelleite
-/.hadolint.yaml         @pedrolmelo @osamuelleite
-/.gitleaks.toml         @osamuelleite @pedrolmelo
-/.claude/               @osamuelleite @pedrolmelo
+/.github/               @pedrolmelo @osamuelleite @Gustavormq
+/docker-compose.yml     @pedrolmelo @osamuelleite @Gustavormq
+/AGENTS.md              @pedrolmelo @osamuelleite @Gustavormq
+/CLAUDE.md              @pedrolmelo @osamuelleite @Gustavormq
+/.hadolint.yaml         @pedrolmelo @osamuelleite @Gustavormq
+/.gitleaks.toml         @osamuelleite @pedrolmelo @CauaRVeloso
+/.claude/               @osamuelleite @pedrolmelo @Gustavormq
 
 # Emuladores do Firebase e regras (DevOps + Tech Lead)
-/firebase.json          @pedrolmelo @osamuelleite
-/firestore.rules        @pedrolmelo @osamuelleite
-/storage.rules          @pedrolmelo @osamuelleite
-/firestore.indexes.json @pedrolmelo @osamuelleite
-/.firebaserc            @pedrolmelo @osamuelleite
+/firebase.json          @pedrolmelo @osamuelleite @Gustavormq
+/firestore.rules        @pedrolmelo @osamuelleite @Gustavormq
+/storage.rules          @pedrolmelo @osamuelleite @Gustavormq
+/firestore.indexes.json @pedrolmelo @osamuelleite @Gustavormq
+/.firebaserc            @pedrolmelo @osamuelleite @Gustavormq
 
 # Imagem dos emuladores e Dockerfiles das aplicações (DevOps + Tech Lead)
-/infra/emulators/       @pedrolmelo @osamuelleite
-/apps/api/Dockerfile    @pedrolmelo @osamuelleite
-/apps/web/Dockerfile    @pedrolmelo @osamuelleite
-/seed/Dockerfile        @pedrolmelo @osamuelleite
+/infra/emulators/       @pedrolmelo @osamuelleite @Gustavormq
+/apps/api/Dockerfile    @pedrolmelo @osamuelleite @Gustavormq
+/apps/web/Dockerfile    @pedrolmelo @osamuelleite @ArthurFeitosa05
+/seed/Dockerfile        @pedrolmelo @osamuelleite @Gustavormq
