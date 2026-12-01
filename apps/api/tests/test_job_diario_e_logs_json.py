@@ -343,6 +343,42 @@ def _listar_alertas_trabalhador(
     return encontrados
 
 
+def _verificar_persistencia_job(
+    db: Any,
+    doc_ids: list[str],
+    trb_id: str,
+    situacao_esperada: str,
+    semaforo_esperado: str,
+) -> None:
+    """Confirma que o job diário persistiu situacaoValidade e semáforo no banco."""
+    if db is not None:
+        t_ref = db.collection("tenants").document(TNT_ALFA)
+        for doc_id in doc_ids:
+            snap = (
+                t_ref.collection("trabalhadores")
+                .document(trb_id)
+                .collection("documentos")
+                .document(doc_id)
+                .get()
+            )
+            if not snap.exists:
+                snap = t_ref.collection("documentos").document(doc_id).get()
+            assert snap.exists
+            assert (snap.to_dict() or {}).get("situacaoValidade") == situacao_esperada
+        aloc_snap = (
+            t_ref.collection("contratos")
+            .document(CTR_ALFA_1)
+            .collection("alocacoes")
+            .document(trb_id)
+            .get()
+        )
+        assert aloc_snap.exists
+        assert (aloc_snap.to_dict() or {}).get("semaforo") == semaforo_esperado
+    else:
+        for doc_id in doc_ids:
+            assert _BANCO_DOCUMENTOS[TNT_ALFA][doc_id]["situacaoValidade"] == situacao_esperada
+
+
 def test_h15_ca1_ca2_ca3_transicao_semaforo_e_idempotencia(
     client: TestClient,
     headers_admin_alfa: dict[str, str],
@@ -421,6 +457,7 @@ def test_h15_ca1_ca2_ca3_transicao_semaforo_e_idempotencia(
             ).semaforo
             == "VERDE"
         )
+        _verificar_persistencia_job(db, doc_ids, trb_id, "VALIDO", "VERDE")
         assert _listar_alertas_trabalhador(client, headers_admin_alfa, trb_id) == []
 
         # 2) D+30 (<= 30 dias): transita para AMARELO e gera alertas uma única vez no dia
@@ -437,6 +474,7 @@ def test_h15_ca1_ca2_ca3_transicao_semaforo_e_idempotencia(
             ).semaforo
             == "AMARELO"
         )
+        _verificar_persistencia_job(db, doc_ids, trb_id, "A_VENCER", "AMARELO")
         alertas_d30 = _listar_alertas_trabalhador(client, headers_admin_alfa, trb_id)
         assert len(alertas_d30) == 3
         assert all(a["tipo"] == "VENCE_EM_30_DIAS" for a in alertas_d30)
@@ -455,6 +493,7 @@ def test_h15_ca1_ca2_ca3_transicao_semaforo_e_idempotencia(
             ).semaforo
             == "AMARELO"
         )
+        _verificar_persistencia_job(db, doc_ids, trb_id, "A_VENCER", "AMARELO")
 
         # 3) D-1 (< 0 dias): transita para VERMELHO e registra alertas VENCIDO de forma idempotente
         resp_dm1_1 = client.post(
@@ -470,6 +509,7 @@ def test_h15_ca1_ca2_ca3_transicao_semaforo_e_idempotencia(
             ).semaforo
             == "VERMELHO"
         )
+        _verificar_persistencia_job(db, doc_ids, trb_id, "VENCIDO", "VERMELHO")
         alertas_total = _listar_alertas_trabalhador(client, headers_admin_alfa, trb_id)
         assert len(alertas_total) == 6
         assert len([a for a in alertas_total if a["tipo"] == "VENCIDO"]) == 3
@@ -488,6 +528,7 @@ def test_h15_ca1_ca2_ca3_transicao_semaforo_e_idempotencia(
             ).semaforo
             == "VERMELHO"
         )
+        _verificar_persistencia_job(db, doc_ids, trb_id, "VENCIDO", "VERMELHO")
     finally:
         if db is not None and trb_id is not None:
             t_ref = db.collection("tenants").document(TNT_ALFA)
@@ -526,6 +567,10 @@ def test_do13_expurgo_90_dias_remove_vencido_e_preserva_valido(
         f"tenants/{TNT_ALFA}/trabalhadores/{TRB_ALFA_1}/documentos/"
         "doc_expurgo_vencido/11111111-1111-1111-1111-111111111111.pdf"
     )
+    caminho_exato = (
+        f"tenants/{TNT_ALFA}/trabalhadores/{TRB_ALFA_1}/documentos/"
+        "doc_expurgo_exato/44444444-4444-4444-4444-444444444444.pdf"
+    )
     caminho_futuro = (
         f"tenants/{TNT_ALFA}/trabalhadores/{TRB_ALFA_1}/documentos/"
         "doc_expurgo_futuro/22222222-2222-2222-2222-222222222222.pdf"
@@ -534,7 +579,7 @@ def test_do13_expurgo_90_dias_remove_vencido_e_preserva_valido(
         f"tenants/{TNT_ALFA}/trabalhadores/{TRB_ALFA_1}/documentos/"
         "doc_ativo_sem_expurgo/33333333-3333-3333-3333-333333333333.pdf"
     )
-    objetos_bucket: set[str] = {caminho_expirado, caminho_futuro, caminho_ativo}
+    objetos_bucket: set[str] = {caminho_expirado, caminho_exato, caminho_futuro, caminho_ativo}
     chamadas_exclusao: list[str] = []
 
     class StorageSpy:
@@ -568,6 +613,20 @@ def test_do13_expurgo_90_dias_remove_vencido_e_preserva_valido(
             "expurgoPrevistoEm": "2026-11-30T00:00:00Z",
             "arquivo": {
                 "caminho": caminho_expirado,
+                "contentType": "application/pdf",
+                "tamanhoBytes": 1024,
+            },
+        },
+        "doc_expurgo_exato": {
+            "id": "doc_expurgo_exato",
+            "trabalhadorId": TRB_ALFA_1,
+            "tipoDocumentoId": "tip_aso",
+            "validoAte": "2026-08-02",
+            "statusRevisao": "REJEITADO",
+            "enviadoEm": "2026-07-16T10:00:00Z",
+            "expurgoPrevistoEm": "2026-12-01T00:00:00Z",
+            "arquivo": {
+                "caminho": caminho_exato,
                 "contentType": "application/pdf",
                 "tamanhoBytes": 1024,
             },
@@ -619,7 +678,11 @@ def test_do13_expurgo_90_dias_remove_vencido_e_preserva_valido(
         assert resp.json()["status"] == "CONCLUIDO"
 
         assert caminho_expirado in chamadas_exclusao
+        assert caminho_exato in chamadas_exclusao
+        assert caminho_futuro not in chamadas_exclusao
+        assert caminho_ativo not in chamadas_exclusao
         assert caminho_expirado not in objetos_bucket
+        assert caminho_exato not in objetos_bucket
         assert caminho_futuro in objetos_bucket
         assert caminho_ativo in objetos_bucket
 
