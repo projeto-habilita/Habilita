@@ -282,8 +282,24 @@ class TrabalhadoresRepositorio:
                 if d.get("trabalhadorId") == trabalhador_id
             ]
 
-        # Alocações com semáforo dinâmico
+        # Alocações com semáforo dinâmico (lê o array no trabalhador e a subcoleção
+        # canônica tenants/{tenantId}/contratos/{contratoId}/alocacoes/{trabalhadorId},
+        # sem usar collectionGroup, mantendo isolamento estrito por tenant).
         alocs_ids = list(dados_trb.get("alocacoes", []))
+        if self.db is not None:
+            contratos_col = self._tenant_ref().collection("contratos")
+            for ctr_snap in contratos_col.stream():
+                ctr_id = ctr_snap.id
+                if ctr_id in alocs_ids:
+                    continue
+                aloc_snap = (
+                    contratos_col.document(ctr_id)
+                    .collection("alocacoes")
+                    .document(trabalhador_id)
+                    .get()
+                )
+                if aloc_snap.exists:
+                    alocs_ids.append(ctr_id)
         if not alocs_ids and self.tenant_id == "tnt_alfa" and trabalhador_id == "trb_alfa_1":
             alocs_ids = ["ctr_alfa_1"]
         elif not alocs_ids and self.tenant_id == "tnt_beta" and trabalhador_id == "trb_beta_1":

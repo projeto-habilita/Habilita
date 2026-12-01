@@ -888,3 +888,62 @@ def test_qa11_rotas_trabalhadores_ramos_terceirizada_e_erros(
     # Terceirizada tentando usar endpoint de memória para alocar contrato de outro tenant -> 404
     assert client.get("/trabalhadores", headers=headers_terceirizada_1_alfa).status_code == 200
     assert TER_ALFA_1 == "ter_alfa_1"
+
+
+def test_h02_ca10_obter_trabalhador_le_alocacoes_da_subcolecao_contratos() -> None:
+    """Lê alocações gravadas só na subcoleção contratos/{id}/alocacoes/{trbId}, sem vazar tenant."""
+    db = _FakeFirestoreDB()
+    # Trabalhador sem campo 'alocacoes' no documento principal (padrão do seed/Firestore)
+    db.collection("tenants").document("tnt_alfa").collection("trabalhadores").document(
+        "trb_sub_1"
+    ).set(
+        {
+            "id": "trb_sub_1",
+            "terceirizadaId": "ter_alfa_1",
+            "nome": "Trabalhador Subcolecao",
+            "cpfMascarado": "***.111.222-**",
+            "ativo": True,
+        }
+    )
+    # Dois contratos no tenant Alfa: ctr_sub_1 sem exigências (VERDE) e ctr_sub_2 com exigência
+    # não atendida (VERMELHO), mais um contrato no tenant Beta que não pode vazar.
+    db.collection("tenants").document("tnt_alfa").collection("contratos").document("ctr_sub_1").set(
+        {
+            "id": "ctr_sub_1",
+            "identificador": "CTR-SUB-1",
+            "terceirizadaId": "ter_alfa_1",
+            "dataInicio": "2026-01-01",
+            "dataFim": "2026-12-31",
+            "vigente": True,
+            "versaoMatriz": 1,
+            "exigencias": [],
+        }
+    )
+    db.collection("tenants").document("tnt_alfa").collection("contratos").document("ctr_sub_2").set(
+        {
+            "id": "ctr_sub_2",
+            "identificador": "CTR-SUB-2",
+            "terceirizadaId": "ter_alfa_1",
+            "dataInicio": "2026-01-01",
+            "dataFim": "2026-12-31",
+            "vigente": True,
+            "versaoMatriz": 1,
+            "exigencias": [{"id": "tip_aso", "nome": "ASO", "validadeMeses": 12}],
+        }
+    )
+    db.collection("tenants").document("tnt_alfa").collection("contratos").document(
+        "ctr_sub_1"
+    ).collection("alocacoes").document("trb_sub_1").set({"trabalhadorId": "trb_sub_1"})
+    db.collection("tenants").document("tnt_alfa").collection("contratos").document(
+        "ctr_sub_2"
+    ).collection("alocacoes").document("trb_sub_1").set({"trabalhadorId": "trb_sub_1"})
+    db.collection("tenants").document("tnt_beta").collection("contratos").document(
+        "ctr_beta_sub"
+    ).collection("alocacoes").document("trb_sub_1").set({"trabalhadorId": "trb_sub_1"})
+
+    repo = TrabalhadoresRepositorio(tenant_id="tnt_alfa", db=db)  # type: ignore[arg-type]
+    detalhe = repo.obter_trabalhador("trb_sub_1")
+    assert detalhe is not None
+    assert {a.contratoId for a in detalhe.alocacoes} == {"ctr_sub_1", "ctr_sub_2"}
+    semaforos = {a.contratoId: a.semaforo for a in detalhe.alocacoes}
+    assert semaforos == {"ctr_sub_1": "VERDE", "ctr_sub_2": "VERMELHO"}
