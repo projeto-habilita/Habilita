@@ -89,10 +89,6 @@ def test_h19_ca1_t_iso_01_gestor_acessa_recursos_outro_tenant_retorna_404(
         )
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="Endpoints de listagem (H01, H02, H19) previstos para implementação na Semana 4.",
-)
 def test_h19_ca1_t_iso_02_gestor_lista_recursos_nao_enxerga_outro_tenant(
     client: TestClient,
     headers_gestor_alfa: dict[str, str],

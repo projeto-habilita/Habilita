@@ -20,6 +20,7 @@ from habilita.comum.erros import (
     validation_exception_handler,
 )
 from habilita.config import get_settings
+from habilita.conformidade.rotas import router as conformidade_router
 from habilita.jobs.rotas import router as jobs_router
 from habilita.portaria.rotas import router as portaria_router
 from habilita.saude.rotas import router as saude_router
@@ -83,6 +84,7 @@ def create_app() -> FastAPI:
     app.include_router(saude_router)
     app.include_router(sessao_router)
     app.include_router(cadastros_router)
+    app.include_router(conformidade_router)
     app.include_router(trabalhadores_router)
     app.include_router(portaria_router)
     app.include_router(jobs_router)

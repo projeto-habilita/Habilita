@@ -34,6 +34,10 @@ from habilita.comum.erros import (
 )
 from habilita.comum.firestore import obter_firestore_client
 from habilita.config import CHAVE_DEMO_SUPABASE, get_settings
+from habilita.conformidade.contagens import (
+    invalidar_contagem_contrato,
+    invalidar_contagens_tenant,
+)
 from habilita.trabalhadores.schemas import (
     Alocacao,
     ArquivoMetadados,
@@ -543,6 +547,7 @@ class TrabalhadoresRepositorio:
                 .document(trabalhador_id)
                 .set(alocacao.model_dump())
             )
+        invalidar_contagem_contrato(self.tenant_id, contrato_id, self.db)
         return alocacao
 
     @staticmethod
@@ -806,7 +811,11 @@ class TrabalhadoresRepositorio:
                 docs_map[documento_id].update(atualizacao)
 
     def aprovar_documento(
-        self, documento_id: str, valido_ate_override: str | None = None
+        self,
+        documento_id: str,
+        valido_ate_override: str | None = None,
+        ator_uid: str | None = None,
+        papel: str | None = None,
     ) -> Documento:
         agora = datetime.datetime.now(UTC).isoformat()
         doc = self.obter_documento(documento_id)
@@ -841,12 +850,29 @@ class TrabalhadoresRepositorio:
             atualizacao=atualizacao,
             acao="aprovados",
         )
+        invalidar_contagens_tenant(self.tenant_id, self.db)
+        CadastrosRepositorio(tenant_id=self.tenant_id, db=self.db).registrar_evento_auditoria(
+            {
+                "tipo": "DOCUMENTO_APROVADO",
+                "documentoId": documento_id,
+                "trabalhadorId": doc.trabalhadorId,
+                "atorUid": ator_uid,
+                "papel": papel or "analista_sst",
+                "validoAte": valido_ate_final,
+            }
+        )
 
         doc_dict = doc.model_dump()
         doc_dict.update(atualizacao)
         return self._montar_documento(doc_dict)
 
-    def rejeitar_documento(self, documento_id: str, motivo: str) -> Documento:
+    def rejeitar_documento(
+        self,
+        documento_id: str,
+        motivo: str,
+        ator_uid: str | None = None,
+        papel: str | None = None,
+    ) -> Documento:
         agora = datetime.datetime.now(UTC).isoformat()
         doc = self.obter_documento(documento_id)
         if not doc:
@@ -866,6 +892,16 @@ class TrabalhadoresRepositorio:
             trabalhador_id=doc.trabalhadorId,
             atualizacao=atualizacao,
             acao="rejeitados",
+        )
+        invalidar_contagens_tenant(self.tenant_id, self.db)
+        CadastrosRepositorio(tenant_id=self.tenant_id, db=self.db).registrar_evento_auditoria(
+            {
+                "tipo": "DOCUMENTO_REJEITADO",
+                "documentoId": documento_id,
+                "trabalhadorId": doc.trabalhadorId,
+                "atorUid": ator_uid,
+                "papel": papel or "analista_sst",
+            }
         )
 
         doc_dict = doc.model_dump()

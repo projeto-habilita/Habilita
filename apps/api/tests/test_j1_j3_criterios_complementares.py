@@ -14,7 +14,6 @@ from __future__ import annotations
 import datetime
 import io
 
-import pytest
 from fastapi.testclient import TestClient
 
 from .conftest import (
@@ -163,11 +162,6 @@ def test_h01_ca5_substituir_matriz_tipo_inexistente_ou_outro_tenant_e_limites_1_
     assert "application/problem+json" in resp_21.headers.get("content-type", "")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Trilha de auditoria (H01.CA6 / H20) ainda não implementada no PR #32.",
-)
 def test_h01_ca6_alteracao_matriz_registra_auditoria(
     client: TestClient,
     headers_admin_alfa: dict[str, str],

@@ -23,11 +23,13 @@ from google.cloud.firestore import Client as FirestoreClient
 from pydantic import BaseModel, ConfigDict, Field
 
 from habilita.armazenamento import ArmazenamentoError, SupabaseArmazenamento
+from habilita.cadastros.repositorio import CadastrosRepositorio
 from habilita.cadastros.schemas import Pagina
 from habilita.comum.auth import UsuarioAutenticado, exigir_papeis
 from habilita.comum.erros import nao_autenticado, recurso_nao_encontrado, requisicao_invalida
 from habilita.comum.firestore import obter_firestore_client
 from habilita.config import CHAVE_DEMO_SUPABASE, get_settings
+from habilita.conformidade.repositorio import ConformidadeRepositorio
 from habilita.trabalhadores.repositorio import (
     _BANCO_DOCUMENTOS,
     _BANCO_TRABALHADORES,
@@ -272,6 +274,7 @@ def executar_recalculo_para_data(data_ref: datetime.date) -> tuple[int, int]:
 
         # Recalcula semáforos das alocações do tenant percorrendo todas as páginas
         repo_trb = TrabalhadoresRepositorio(tenant_id=tenant_id, db=db)
+        alocs_por_contrato: dict[str, list[dict[str, Any]]] = {}
         cursor: str | None = None
         while True:
             trabalhadores_lista, proximo_cursor = repo_trb.listar_trabalhadores(
@@ -287,6 +290,8 @@ def executar_recalculo_para_data(data_ref: datetime.date) -> tuple[int, int]:
                         trb_resumo.id,
                         data_referencia=data_ref,
                     )
+                    aloc_dump = nova_aloc.model_dump()
+                    alocs_por_contrato.setdefault(aloc.contratoId, []).append(aloc_dump)
                     if db is not None:
                         (
                             db.collection("tenants")
@@ -295,11 +300,27 @@ def executar_recalculo_para_data(data_ref: datetime.date) -> tuple[int, int]:
                             .document(aloc.contratoId)
                             .collection("alocacoes")
                             .document(trb_resumo.id)
-                            .set(nova_aloc.model_dump())
+                            .set(aloc_dump)
                         )
             if not proximo_cursor:
                 break
             cursor = proximo_cursor
+
+        # Materializa `tenants/{tenantId}/contagens/{contratoId}` para o painel (H23 / ADR 0007)
+        cad_repo = CadastrosRepositorio(tenant_id=tenant_id, db=db)
+        conf_repo = ConformidadeRepositorio(tenant_id=tenant_id, db=db)
+        cur_ctr: str | None = None
+        while True:
+            contratos_pag, prox_ctr = cad_repo.listar_contratos(limite=50, cursor=cur_ctr)
+            for ctr in contratos_pag:
+                conf_repo.materializar_contagem_contrato(
+                    ctr,
+                    alocs_por_contrato.get(ctr.id, []),
+                    data_ref=data_ref,
+                )
+            if not prox_ctr:
+                break
+            cur_ctr = prox_ctr
 
     return docs_processados, alertas_criados
 
