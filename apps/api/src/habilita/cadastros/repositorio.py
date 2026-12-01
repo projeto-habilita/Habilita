@@ -371,20 +371,36 @@ class CadastrosRepositorio:
             exigencias=exigencias_obj,
         )
 
+    def montar_contrato(self, dados: dict[str, Any]) -> Contrato:
+        """Monta um Contrato a partir de um dicionário já carregado do Firestore."""
+        return self._montar_contrato(dados)
+
     def listar_contratos(
         self,
         terceirizada_id_filtro: str | None = None,
         limite: int = 20,
         cursor: str | None = None,
     ) -> tuple[list[Contrato], str | None]:
+        usou_paginacao_nativa = False
+        todos: list[dict[str, Any]] = []
         if self.db is not None:
             col = self._tenant_ref().collection("contratos")
             if terceirizada_id_filtro:
-                query = col.where("terceirizadaId", "==", terceirizada_id_filtro).order_by("id")
+                query: Any = col.where("terceirizadaId", "==", terceirizada_id_filtro).order_by(
+                    "id"
+                )
             else:
                 query = col.order_by("id")
-            todos = [d.to_dict() for d in query.stream()]
-            if not todos and get_settings().app_env == "local":
+
+            if callable(getattr(type(query), "start_after", None)):
+                if cursor:
+                    query = query.start_after({"id": cursor})
+                query = query.limit(limite + 1)
+                usou_paginacao_nativa = True
+
+            todos = [doc for d in query.stream() if (doc := d.to_dict()) is not None]
+            if not todos and not cursor and get_settings().app_env == "local":
+                usou_paginacao_nativa = False
                 tenant_map = _BANCO_CONTRATOS.get(self.tenant_id, {})
                 todos = sorted(tenant_map.values(), key=lambda c: str(c["id"]))
                 if terceirizada_id_filtro:
@@ -397,15 +413,19 @@ class CadastrosRepositorio:
             if terceirizada_id_filtro:
                 todos = [c for c in todos if c["terceirizadaId"] == terceirizada_id_filtro]
 
-        inicio = 0
-        if cursor:
-            for i, item in enumerate(todos):
-                if item["id"] == cursor:
-                    inicio = i + 1
-                    break
+        if usou_paginacao_nativa and todos:
+            itens_fatia = todos[:limite]
+            proximo_cursor = itens_fatia[-1]["id"] if len(todos) > limite else None
+        else:
+            inicio = 0
+            if cursor:
+                for i, item in enumerate(todos):
+                    if item["id"] == cursor:
+                        inicio = i + 1
+                        break
 
-        itens_fatia = todos[inicio : inicio + limite]
-        proximo_cursor = itens_fatia[-1]["id"] if inicio + limite < len(todos) else None
+            itens_fatia = todos[inicio : inicio + limite]
+            proximo_cursor = itens_fatia[-1]["id"] if inicio + limite < len(todos) else None
 
         resultado = [self._montar_contrato(c) for c in itens_fatia]
         return resultado, proximo_cursor
