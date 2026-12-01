@@ -26,6 +26,7 @@ from habilita.cadastros.schemas import (
 from habilita.comum.erros import conflito
 from habilita.comum.firestore import obter_firestore_client
 from habilita.config import get_settings
+from habilita.conformidade.contagens import invalidar_contagem_contrato
 
 UTC = getattr(datetime, "UTC", datetime.timezone.utc)  # noqa: UP017
 
@@ -553,6 +554,7 @@ class CadastrosRepositorio:
                 nova_versao = int(dados.get("versaoMatriz", 0)) + 1
                 doc_ref.update({"exigencias": novas_exigencias, "versaoMatriz": nova_versao})
                 _auditar(dados, nova_versao)
+                invalidar_contagem_contrato(self.tenant_id, contrato_id, self.db)
                 dados["exigencias"] = novas_exigencias
                 dados["versaoMatriz"] = nova_versao
                 return self._montar_contrato(dados)
@@ -569,6 +571,7 @@ class CadastrosRepositorio:
 
         nova_versao_mem = dados_mem.get("versaoMatriz", 0) + 1
         _auditar(dados_mem, nova_versao_mem)
+        invalidar_contagem_contrato(self.tenant_id, contrato_id, self.db)
         dados_mem["exigencias"] = novas_exigencias
         dados_mem["versaoMatriz"] = nova_versao_mem
         return self._montar_contrato(dados_mem)

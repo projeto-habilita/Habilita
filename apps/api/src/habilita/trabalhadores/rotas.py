@@ -375,7 +375,12 @@ def aprovar_documento(
     payload: Annotated[AprovarDocumentoPayload | None, Body()] = None,
 ) -> Documento:
     valido_ate_override = payload.validoAte if payload else None
-    return repo.aprovar_documento(documento_id, valido_ate_override=valido_ate_override)
+    return repo.aprovar_documento(
+        documento_id,
+        valido_ate_override=valido_ate_override,
+        ator_uid=usuario.uid,
+        papel=usuario.papel,
+    )
 
 
 @router.post(
@@ -393,4 +398,9 @@ def rejeitar_documento(
         Depends(exigir_papeis("admin_contratante", "analista_sst")),
     ],
 ) -> Documento:
-    return repo.rejeitar_documento(documento_id, motivo=payload.motivo)
+    return repo.rejeitar_documento(
+        documento_id,
+        motivo=payload.motivo,
+        ator_uid=usuario.uid,
+        papel=usuario.papel,
+    )

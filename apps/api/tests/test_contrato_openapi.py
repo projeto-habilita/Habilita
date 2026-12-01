@@ -151,7 +151,7 @@ CONTRATO_CANONICO_OPENAPI: tuple[OperacaoOpenAPI, ...] = (
         ("admin_contratante", "analista_sst", "terceirizada"),
         200,
         ("200", "401", "403", "404"),
-        False,
+        True,
     ),
     OperacaoOpenAPI(
         "GET",
@@ -160,7 +160,7 @@ CONTRATO_CANONICO_OPENAPI: tuple[OperacaoOpenAPI, ...] = (
         ("admin_contratante", "analista_sst"),
         200,
         ("200", "401", "403"),
-        False,
+        True,
     ),
     OperacaoOpenAPI(
         "GET",
@@ -286,7 +286,7 @@ CONTRATO_CANONICO_OPENAPI: tuple[OperacaoOpenAPI, ...] = (
         ("admin_contratante",),
         200,
         ("200", "400", "401", "403"),
-        False,
+        True,
     ),
     OperacaoOpenAPI(
         "POST",
@@ -506,29 +506,9 @@ def test_rotas_implementadas_expostas_no_openapi_json(
     )
 
 
-@pytest.mark.parametrize(
-    "operacao",
-    [op for op in CONTRATO_CANONICO_OPENAPI if not op.implementada],
-    ids=lambda op: f"{op.metodo}_{op.operation_id}",
-)
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Rotas J4 (conformidade/painel) e Auditoria (3/29) do contrato OpenAPI "
-        "ainda não implementadas nesta branch."
-    ),
-)
-def test_rotas_j4_j5_ausentes_no_openapi_json(
-    client: TestClient,
-    operacao: OperacaoOpenAPI,
-) -> None:
-    """Operações J4 (conformidade/painel) e Auditoria deverão constar no `/openapi.json`."""
-    schema = client.get("/openapi.json").json()
-    paths_normalizados = {_normalizar_caminho(p): p for p in schema["paths"]}
-    chave_norm = _normalizar_caminho(operacao.caminho)
-    assert chave_norm in paths_normalizados
-    caminho_fastapi = paths_normalizados[chave_norm]
-    assert operacao.metodo.lower() in schema["paths"][caminho_fastapi]
+def test_todas_29_operacoes_openapi_estao_implementadas() -> None:
+    """Todas as 29 operações de `openapi.yaml` devem estar marcadas como implementadas."""
+    assert all(op.implementada for op in CONTRATO_CANONICO_OPENAPI)
 
 
 # -----------------------------------------------------------------------------

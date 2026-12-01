@@ -191,7 +191,7 @@ ROTAS_OPENAPI_AUTH: tuple[EspecificacaoRotaAuth, ...] = (
         "/contratos/{contratoId}/conformidade",
         "obterConformidadeContrato",
         ("admin_contratante", "analista_sst", "terceirizada"),
-        False,
+        True,
         f"/contratos/{CTR_ALFA_1}/conformidade",
     ),
     EspecificacaoRotaAuth(
@@ -199,7 +199,7 @@ ROTAS_OPENAPI_AUTH: tuple[EspecificacaoRotaAuth, ...] = (
         "/painel/contratos",
         "listarPainelContratos",
         ("admin_contratante", "analista_sst"),
-        False,
+        True,
         "/painel/contratos",
     ),
     EspecificacaoRotaAuth(
@@ -321,7 +321,7 @@ ROTAS_OPENAPI_AUTH: tuple[EspecificacaoRotaAuth, ...] = (
         "/auditoria",
         "listarAuditoria",
         ("admin_contratante",),
-        False,
+        True,
         "/auditoria",
         query={"de": "2026-11-01", "ate": "2026-11-15"},
     ),
@@ -696,16 +696,12 @@ def _espec_por_id(op_id: str) -> EspecificacaoRotaAuth:
             f"/documentos/{DOC_BETA_1_ASO}/url-download",
             None,
         ),
-        pytest.param(
+        (
             "obterConformidadeContrato",
             "admin_contratante",
             TNT_BETA,
             f"/contratos/{CTR_ALFA_1}/conformidade",
             None,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="Rota J4 GET /contratos/{contratoId}/conformidade ainda não implementada.",
-            ),
         ),
         ("marcarAlertaLido", "admin_contratante", TNT_BETA, "/alertas/alr_alfa_1/leitura", None),
     ],
@@ -738,14 +734,10 @@ def test_eixo4_acesso_cross_tenant_retorna_404_anti_enumeracao(
         ("gerarUrlDownload", "ter_alfa_2", f"/documentos/{DOC_ALFA_1_ASO}/url-download"),
         ("obterTrabalhador", TER_ALFA_1, f"/trabalhadores/{TRB_ALFA_Y1}"),
         ("enviarDocumento", TER_ALFA_1, f"/trabalhadores/{TRB_ALFA_Y1}/documentos"),
-        pytest.param(
+        (
             "obterConformidadeContrato",
             "ter_alfa_2",
             f"/contratos/{CTR_ALFA_1}/conformidade",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="Rota J4 GET /contratos/{contratoId}/conformidade ainda não implementada.",
-            ),
         ),
     ],
 )
