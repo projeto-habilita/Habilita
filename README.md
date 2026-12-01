@@ -5,6 +5,8 @@ Empresas que contratam terceirizados controlam documentos por trabalhador e cont
 
 ## Links
 
+- Aplicação Web (Firebase Hosting): https://habilita-eb7ca.web.app/
+- API pública (Vercel Hobby): https://makers-habilita-api.vercel.app (`/healthz`, `/readyz` e `/docs`)
 - Site da documentação: https://projeto-habilita.github.io/habilita-docs/
 - Repositório da documentação (ADRs, contrato OpenAPI, critérios de aceite): https://github.com/projeto-habilita/habilita-docs
 - Os dois repositórios ficam na organização [`projeto-habilita`](https://github.com/projeto-habilita). A `main` de ambos é protegida: merge só por PR com **2 aprovações** e check obrigatório verde (`ci-ok` aqui, `build` nos docs).
@@ -21,7 +23,7 @@ Empresas que contratam terceirizados controlam documentos por trabalhador e cont
 | Seed | 2 tenants, usuários com custom claims e dados de demonstração; reproduzível e idempotente (checksum conferido no CI) |
 | Segurança | Security Rules **deny-all** no Firestore e no Storage; testes de isolamento de tenant (T-ISO) rodando no CI |
 | CI | Segredos, higiene, qualidade da API, do seed e do web, build, Dockerfiles, smoke do compose e testes (`api-testes`), consolidados no `ci-ok` |
-| Nuvem (a partir da S5) | **Plano Custo Zero** do monitor ([ADR 0010](https://projeto-habilita.github.io/habilita-docs/arquitetura/adr/0010-plano-custo-zero/)): Firebase Spark (Hosting, Auth, Firestore), API no Render, arquivos no Supabase Storage, job diário no GitHub Actions. Gasto: US$ 0,00, sem cartão em nenhum serviço |
+| Nuvem (a partir da S5) | **Plano Custo Zero** ([ADR 0010](https://projeto-habilita.github.io/habilita-docs/arquitetura/adr/0010-plano-custo-zero/) e [ADR 0013](https://projeto-habilita.github.io/habilita-docs/arquitetura/adr/0013-host-da-api-vercel-hobby/)): Firebase Spark (Hosting, Auth, Firestore), API na **Vercel Hobby**, arquivos no Supabase Storage Free, job diário no GitHub Actions. Gasto: US$ 0,00, sem cartão em nenhum serviço |
 
 O que cada gate exige e o que já foi entregue: [documentação](https://projeto-habilita.github.io/habilita-docs/).
 
