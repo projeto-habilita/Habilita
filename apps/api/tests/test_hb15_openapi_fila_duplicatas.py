@@ -10,15 +10,14 @@ Cobre:
 from __future__ import annotations
 
 import datetime
-import hashlib
 import io
+import time
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
 
-from habilita.trabalhadores.repositorio import _BANCO_DOCUMENTOS
-
-from .conftest import DOC_ALFA_1_ASO, TER_ALFA_1, TNT_ALFA, TRB_ALFA_1
+from .conftest import DOC_ALFA_1_ASO, TER_ALFA_1
 
 
 def _gerar_cpf_valido(semente: int) -> str:
@@ -47,10 +46,42 @@ def _criar_trabalhador(client: TestClient, headers_admin: dict[str, str], sement
 
 def test_bug_011_pendencia_expoe_tipo_documento_nome_e_mantem_compatibilidade(
     client: TestClient,
+    headers_admin_alfa: dict[str, str],
     headers_terceirizada_1_alfa: dict[str, str],
 ) -> None:
     """BUG-011 (#120): Pendencia traz `tipoDocumentoNome` conforme OpenAPI e mantém `tipoNome`."""
-    resp = client.get(f"/trabalhadores/{TRB_ALFA_1}", headers=headers_terceirizada_1_alfa)
+    trb_id = _criar_trabalhador(client, headers_admin_alfa, 775)
+    resp_ctr = client.post(
+        "/contratos",
+        json={
+            "identificador": "CTR-BUG011-01",
+            "terceirizadaId": TER_ALFA_1,
+            "dataInicio": "2026-01-01",
+            "dataFim": "2027-12-31",
+        },
+        headers=headers_admin_alfa,
+    )
+    assert resp_ctr.status_code == 201
+    ctr_id = resp_ctr.json()["id"]
+
+    assert (
+        client.put(
+            f"/contratos/{ctr_id}/exigencias",
+            json={"tipoDocumentoIds": ["tip_aso"]},
+            headers=headers_admin_alfa,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/contratos/{ctr_id}/alocacoes",
+            json={"trabalhadorId": trb_id},
+            headers=headers_admin_alfa,
+        ).status_code
+        == 201
+    )
+
+    resp = client.get(f"/trabalhadores/{trb_id}", headers=headers_terceirizada_1_alfa)
     assert resp.status_code == 200
     alocacoes = resp.json()["alocacoes"]
     assert alocacoes and alocacoes[0]["pendencias"]
@@ -77,55 +108,62 @@ def test_bug_012_get_documentos_aceita_status_e_status_revisao(
 
 def test_h12_ca1_bug_014_fila_ordena_pendentes_por_enviado_em_crescente(
     client: TestClient,
+    headers_admin_alfa: dict[str, str],
+    headers_terceirizada_1_alfa: dict[str, str],
     headers_analista_alfa: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """H12.CA1 / BUG-014 (#123): Fila ordena por `enviadoEm` crescente e URL expira em <= 300 s."""
-    docs_originais = dict(_BANCO_DOCUMENTOS.get(TNT_ALFA, {}))
-    monkeypatch.setitem(_BANCO_DOCUMENTOS, TNT_ALFA, dict(docs_originais))
+    trb_id = _criar_trabalhador(client, headers_admin_alfa, 776)
 
-    # IDs em ordem lexicográfica inversa da ordem cronológica de enviadoEm
-    _BANCO_DOCUMENTOS[TNT_ALFA]["doc_zzz_mais_antigo"] = {
-        "id": "doc_zzz_mais_antigo",
-        "trabalhadorId": TRB_ALFA_1,
-        "tipoDocumentoId": "tip_nr10",
-        "validoAte": "2027-12-31",
-        "statusRevisao": "PENDENTE",
-        "enviadoEm": "2026-10-01T08:00:00Z",
-        "dataEmissao": "2026-10-01",
-        "revisadoEm": None,
-        "motivoRejeicao": None,
-        "situacaoValidade": "VALIDO",
-        "arquivo": {
-            "contentType": "application/pdf",
-            "tamanhoBytes": 100,
-            "sha256": hashlib.sha256(b"fifo-1").hexdigest(),
-        },
-    }
-    _BANCO_DOCUMENTOS[TNT_ALFA]["doc_aaa_mais_novo"] = {
-        "id": "doc_aaa_mais_novo",
-        "trabalhadorId": TRB_ALFA_1,
-        "tipoDocumentoId": "tip_nr35",
-        "validoAte": "2027-12-31",
-        "statusRevisao": "PENDENTE",
-        "enviadoEm": "2026-10-02T09:00:00Z",
-        "dataEmissao": "2026-10-02",
-        "revisadoEm": None,
-        "motivoRejeicao": None,
-        "situacaoValidade": "VALIDO",
-        "arquivo": {
-            "contentType": "application/pdf",
-            "tamanhoBytes": 100,
-            "sha256": hashlib.sha256(b"fifo-2").hexdigest(),
-        },
-    }
+    uuid4_original = uuid.uuid4
+    uuids_deterministicos = iter(
+        [
+            uuid.UUID("ffffffff-0000-4000-8000-000000000001"),
+            uuid.UUID("00000000-0000-4000-8000-000000000002"),
+        ]
+    )
+    monkeypatch.setattr(
+        "habilita.trabalhadores.repositorio.uuid.uuid4",
+        lambda: next(uuids_deterministicos, uuid4_original()),
+    )
 
-    resp = client.get("/documentos?status=PENDENTE&limite=50", headers=headers_analista_alfa)
-    assert resp.status_code == 200
-    ids = [d["id"] for d in resp.json()["itens"]]
-    assert "doc_zzz_mais_antigo" in ids
-    assert "doc_aaa_mais_novo" in ids
-    assert ids.index("doc_zzz_mais_antigo") < ids.index("doc_aaa_mais_novo")
+    resp_antigo = client.post(
+        f"/trabalhadores/{trb_id}/documentos",
+        files={"arquivo": ("nr10.pdf", io.BytesIO(b"%PDF-1.4 fifo-1"), "application/pdf")},
+        data={"tipoDocumentoId": "tip_nr10", "validoAte": "2027-12-31"},
+        headers={**headers_terceirizada_1_alfa, "X-Request-Id": "req-bug014-1"},
+    )
+    assert resp_antigo.status_code == 201
+    doc_antigo_id = resp_antigo.json()["id"]
+
+    time.sleep(0.05)
+
+    resp_novo = client.post(
+        f"/trabalhadores/{trb_id}/documentos",
+        files={"arquivo": ("nr35.pdf", io.BytesIO(b"%PDF-1.4 fifo-2"), "application/pdf")},
+        data={"tipoDocumentoId": "tip_nr35", "validoAte": "2027-12-31"},
+        headers={**headers_terceirizada_1_alfa, "X-Request-Id": "req-bug014-2"},
+    )
+    assert resp_novo.status_code == 201
+    doc_novo_id = resp_novo.json()["id"]
+    assert doc_novo_id < doc_antigo_id
+
+    ids_ordenados: list[str] = []
+    cursor: str | None = None
+    for _ in range(20):
+        params = {"status": "PENDENTE", "limite": "50", **({"cursor": cursor} if cursor else {})}
+        resp = client.get("/documentos", params=params, headers=headers_analista_alfa)
+        assert resp.status_code == 200
+        pagina = resp.json()
+        ids_ordenados.extend(str(d["id"]) for d in pagina["itens"])
+        cursor = pagina.get("proximoCursor")
+        if not cursor:
+            break
+
+    assert doc_antigo_id in ids_ordenados
+    assert doc_novo_id in ids_ordenados
+    assert ids_ordenados.index(doc_antigo_id) < ids_ordenados.index(doc_novo_id)
 
     # H12.CA3: TTL da URL assinada deve respeitar <= 300 segundos
     agora = datetime.datetime.now(datetime.UTC)
