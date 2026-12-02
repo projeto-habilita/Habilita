@@ -18,6 +18,7 @@ import datetime
 import hashlib
 import hmac
 import re
+import threading
 import time
 import uuid
 from typing import Annotated, Any, Literal
@@ -47,6 +48,7 @@ PRAZO_EXPIRACAO_CONSULTA_MINUTOS = 10
 _HISTORICO_RATE_LIMIT: dict[str, list[float]] = {}
 _BANCO_CONSULTAS: dict[str, dict[str, dict[str, Any]]] = {}
 _BANCO_ACESSOS: dict[str, dict[str, dict[str, Any]]] = {}
+_LOCK_REGISTRO_ACESSO = threading.Lock()
 
 
 class ConsultaLiberacaoPayload(BaseModel):
@@ -310,74 +312,77 @@ def registrar_acesso(
     ],
 ) -> AcessoResponse:
     """Registra a decisão de entrada ou barramento vinculada a uma consulta (H18 / RN-11)."""
-    db = obter_firestore_client()
-    consulta_dados: dict[str, Any] | None = None
+    with _LOCK_REGISTRO_ACESSO:
+        db = obter_firestore_client()
+        consulta_dados: dict[str, Any] | None = None
 
-    if db is not None:
-        ref = (
-            db.collection("tenants")
-            .document(usuario.tenant_id)
-            .collection("consultasLiberacao")
-            .document(payload.consultaId)
-        )
-        snap = ref.get()
-        if snap.exists:
-            consulta_dados = snap.to_dict()
+        if db is not None:
+            ref = (
+                db.collection("tenants")
+                .document(usuario.tenant_id)
+                .collection("consultasLiberacao")
+                .document(payload.consultaId)
+            )
+            snap = ref.get()
+            if snap.exists:
+                consulta_dados = snap.to_dict()
 
-    if not consulta_dados and get_settings().app_env == "local":
-        consulta_dados = _BANCO_CONSULTAS.get(usuario.tenant_id, {}).get(payload.consultaId)
+        if not consulta_dados and get_settings().app_env == "local":
+            consulta_dados = _BANCO_CONSULTAS.get(usuario.tenant_id, {}).get(payload.consultaId)
 
-    if not consulta_dados:
-        raise recurso_nao_encontrado(
-            f"Consulta de liberação '{payload.consultaId}' não encontrada no tenant."
-        )
+        if not consulta_dados:
+            raise recurso_nao_encontrado(
+                f"Consulta de liberação '{payload.consultaId}' não encontrada no tenant."
+            )
 
-    if consulta_dados.get("acessoRegistrado"):
-        raise conflito("Já existe um registro de acesso vinculado a esta consulta.")
+        if consulta_dados.get("acessoRegistrado"):
+            raise conflito("Já existe um registro de acesso vinculado a esta consulta.")
 
-    agora = _agora()
-    expira_str = str(consulta_dados.get("expiraEm", ""))
-    dt_expira: datetime.datetime | None
-    try:
-        dt_expira = datetime.datetime.fromisoformat(expira_str)
-    except ValueError:
-        # Data inválida ou ausente: trata como expirada para não liberar acesso indevido.
-        dt_expira = None
-    if dt_expira is None or agora > dt_expira:
-        # H18.CA3: consulta com mais de 10 minutos responde 409 e exige nova consulta.
-        raise conflito("Consulta de liberação expirada (prazo de 10 minutos). Faça nova consulta.")
+        agora = _agora()
+        expira_str = str(consulta_dados.get("expiraEm", ""))
+        dt_expira: datetime.datetime | None
+        try:
+            dt_expira = datetime.datetime.fromisoformat(expira_str)
+        except ValueError:
+            # Data inválida ou ausente: trata como expirada para não liberar acesso indevido.
+            dt_expira = None
+        if dt_expira is None or agora > dt_expira:
+            # H18.CA3: consulta com mais de 10 minutos responde 409 e exige nova consulta.
+            raise conflito(
+                "Consulta de liberação expirada (prazo de 10 minutos). Faça nova consulta."
+            )
 
-    if payload.decisao == "ENTRADA" and consulta_dados.get("resultado") != "LIBERADO":
-        raise AppException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            title="Regra de negócio violada",
-            detail="Não é permitido registrar ENTRADA quando o resultado não é LIBERADO.",
-        )
+        if payload.decisao == "ENTRADA" and consulta_dados.get("resultado") != "LIBERADO":
+            raise AppException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                title="Regra de negócio violada",
+                detail="Não é permitido registrar ENTRADA quando o resultado não é LIBERADO.",
+            )
 
-    acesso_id = f"acs_{uuid.uuid4().hex[:10]}"
-    registrado_em = agora.isoformat()
-    registro_acesso: dict[str, Any] = {
-        "id": acesso_id,
-        "consultaId": payload.consultaId,
-        "decisao": payload.decisao,
-        "registradoEm": registrado_em,
-        "registradoPor": usuario.uid,
-    }
+        acesso_id = f"acs_{uuid.uuid4().hex[:10]}"
+        registrado_em = agora.isoformat()
+        registro_acesso: dict[str, Any] = {
+            "id": acesso_id,
+            "consultaId": payload.consultaId,
+            "decisao": payload.decisao,
+            "registradoEm": registrado_em,
+            "registradoPor": usuario.uid,
+        }
 
-    if db is not None:
-        t_ref = db.collection("tenants").document(usuario.tenant_id)
-        batch = db.batch()
-        c_ref = t_ref.collection("consultasLiberacao").document(payload.consultaId)
-        a_ref = t_ref.collection("acessos").document(acesso_id)
-        if c_ref.get().exists:
-            batch.update(c_ref, {"acessoRegistrado": True})
-        batch.set(a_ref, registro_acesso)
-        batch.commit()
+        if db is not None:
+            t_ref = db.collection("tenants").document(usuario.tenant_id)
+            batch = db.batch()
+            c_ref = t_ref.collection("consultasLiberacao").document(payload.consultaId)
+            a_ref = t_ref.collection("acessos").document(acesso_id)
+            if c_ref.get().exists:
+                batch.update(c_ref, {"acessoRegistrado": True})
+            batch.set(a_ref, registro_acesso)
+            batch.commit()
 
-    if get_settings().app_env == "local":
-        if payload.consultaId in _BANCO_CONSULTAS.get(usuario.tenant_id, {}):
-            _BANCO_CONSULTAS[usuario.tenant_id][payload.consultaId]["acessoRegistrado"] = True
-        _BANCO_ACESSOS.setdefault(usuario.tenant_id, {})[acesso_id] = registro_acesso
+        if get_settings().app_env == "local":
+            if payload.consultaId in _BANCO_CONSULTAS.get(usuario.tenant_id, {}):
+                _BANCO_CONSULTAS[usuario.tenant_id][payload.consultaId]["acessoRegistrado"] = True
+            _BANCO_ACESSOS.setdefault(usuario.tenant_id, {})[acesso_id] = registro_acesso
 
     return AcessoResponse(
         id=acesso_id,

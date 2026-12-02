@@ -35,11 +35,13 @@ A evidência estruturada é gravada em `/tmp/homologacao-e2e-cp4.json`.
 
 ## 3. Teste de carga local com `k6` (ADR 0010 e ADR 0012)
 
-O script `k6_carga_local.js` exige `__ENV.ALVO` explícito (`"local"` ou `"producao"`):
-- **`ALVO=local`**: exige host `127.0.0.1` ou `localhost` e executa **20 VUs concorrentes por 60 s**, com thresholds `p(95) < 800 ms` (`tipo:leitura`), `p(95) < 1500 ms` (`tipo:escrita`) e `http_req_failed < 0.01`.
-- **`ALVO=producao`**: impõe os tetos da ADR 0012 (`<= 5` VUs, `<= 5` req/s, máximo `500` requisições totais, somente leitura, aborta em 429/5xx).
+O script `k6_carga_local.js` exige `__ENV.ALVO` explícito (`"local"` ou `"producao"`) e aceita `__ENV.CENARIO` (`"padrao"`, `"portaria_1000"` ou `"completo"`):
+- **`ALVO=local` (`CENARIO=padrao`, padrão)**: exige host `127.0.0.1` ou `localhost` e executa **20 VUs concorrentes por 60 s** nas rotas de J1–J3, com thresholds `p(95) < 800 ms` (`tipo:leitura`), `p(95) < 1500 ms` (`tipo:escrita`) e `http_req_failed < 0.01`.
+- **`ALVO=local` com `CENARIO=portaria_1000` (`H04.CA5` / `HB-06`)**: semeia **1.000 trabalhadores** no tenant `tnt_alfa` (com amostra alocada para exercitar `LIBERADO` verde/amarelo, `BLOQUEADO` e `NAO_CADASTRADO`), cria um pool local de porteiros no Auth Emulator para respeitar o rate limit de 30 consultas/min/usuário e executa `POST /liberacoes/consultas` com threshold rígido `p(95) <= 800 ms` (`tipo:portaria`) e `http_req_failed < 0.01`.
+- **`ALVO=local` com `CENARIO=completo`**: executa simultaneamente o cenário padrão (J1–J3) e o cenário `portaria_1000` (`H04.CA5`).
+- **`ALVO=producao`**: impõe os tetos da ADR 0012 (`<= 5` VUs, `<= 5` req/s, máximo `500` requisições totais, somente leitura, aborta em 429/5xx; recusa `CENARIO=portaria_1000` e `CENARIO=completo`).
 
-Execução local via container oficial `grafana/k6`:
+Execução local padrão via container oficial `grafana/k6`:
 
 ```bash
 docker run --rm -i --network host \
@@ -50,7 +52,21 @@ docker run --rm -i --network host \
   grafana/k6 run /scripts/k6_carga_local.js
 ```
 
-O resumo JSON é exportado via `handleSummary` para `/tmp/k6-resumo-cp4.json`.
+Execução local do cenário Portaria com 1.000 trabalhadores (`H04.CA5` / `HB-06`, meta `p95 <= 800 ms`):
+
+```bash
+docker run --rm -i --network host \
+  -v "$(pwd)/apps/api/tests/carga:/scripts" \
+  -v /tmp:/out \
+  -e ALVO=local \
+  -e CENARIO=portaria_1000 \
+  -e PORTARIA_TRABALHADORES=1000 \
+  -e BASE_URL=http://127.0.0.1:8000 \
+  -e K6_SUMMARY_OUT=/out/k6-resumo-portaria-1000.json \
+  grafana/k6 run /scripts/k6_carga_local.js
+```
+
+O resumo JSON é exportado via `handleSummary` para `/tmp/k6-resumo-cp4.json` (ou o caminho informado em `K6_SUMMARY_OUT`, contendo `p95PortariaMs` e `metaH04Ca5Ms`).
 
 ## 4. Encerramento do ambiente
 
