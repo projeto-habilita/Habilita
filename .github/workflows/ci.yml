@@ -552,10 +552,13 @@ jobs:
       - name: Popular dados com seed
         run: docker compose --profile seed run --rm seed
 
-      - name: Executar testes da API com pytest e cobertura mínima (>= 60%)
+      - name: Executar testes da API com pytest e travas de cobertura (>= 60% global, >= 80% domínio)
         run: |
           set -euo pipefail
           docker compose exec -T api pytest tests -v --cov=habilita --cov-report=term --cov-fail-under=60
+          docker compose exec -T api coverage report \
+            --include="*/habilita/cadastros/*,*/habilita/trabalhadores/*,*/habilita/conformidade/*,*/habilita/portaria/*,*/habilita/jobs/*,*/habilita/armazenamento/porta.py" \
+            --fail-under=80
 
       - name: Exibir diagnóstico em caso de falha
         if: failure()

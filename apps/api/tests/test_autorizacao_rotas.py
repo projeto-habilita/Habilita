@@ -8,7 +8,7 @@ Cobre todas as 29 operações (25 caminhos) do `openapi.yaml` em 4 eixos:
 4. Acesso cross-tenant (`tnt_beta` <-> `tnt_alfa`) e cross-terceirizada
    (`ter_alfa_2` <-> `ter_alfa_1`) -> 404 (anti-enumeração conforme ADR 0002).
 
-Suporta execução pós-deploy no Render (`[QA-08]`) via variável `HABILITA_BASE_URL` (usando
+Suporta execução pós-deploy na Vercel (`[QA-08]`) via variável `HABILITA_BASE_URL` (usando
 `httpx.Client` apenas em rotas `GET` seguras, exigindo tokens reais `HABILITA_TOKEN_*`)
 e usa `TestClient(app)` por padrão em ambiente local/CI.
 """
@@ -508,7 +508,7 @@ TOKENS_INVALIDOS: tuple[tuple[str, dict[str, str]], ...] = (
         {"Authorization": "Bearer eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjF9.assinatura-expirada"},
     ),
     ("esquema_basic", {"Authorization": "Basic dXN1YXJpbzpzZW5oYQ=="}),
-    ("bearer_vazio", {"Authorization": "Bearer "}),
+    ("bearer_vazio", {"Authorization": "Bearer"}),
 )
 
 
