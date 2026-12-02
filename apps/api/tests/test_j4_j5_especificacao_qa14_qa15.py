@@ -14,7 +14,11 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from .conftest import CTR_ALFA_1, TER_ALFA_1
+from habilita.comum.firestore import obter_firestore_client
+from habilita.jobs.rotas import _BANCO_ALERTAS
+from habilita.trabalhadores.repositorio import _BANCO_DOCUMENTOS, _BANCO_TRABALHADORES
+
+from .conftest import CTR_ALFA_1, TER_ALFA_1, TNT_ALFA
 
 UTC = getattr(datetime, "UTC", datetime.timezone.utc)  # noqa: UP017
 PDF_FICTICIO = (
@@ -86,67 +90,97 @@ def test_qa14_job_recalculo_multiplas_execucoes_mesmo_dia_nao_duplica_alertas(
     data_referencia = hoje.isoformat()
 
     # Prepara trabalhador e documento aprovado prestes a vencer (<= 30 dias)
-    resp_trb = client.post(
-        "/trabalhadores",
-        json={
-            "nome": "Trab Alerta Idempotente QA14",
-            "cpf": _gerar_cpf_ficticio(1401),
-            "terceirizadaId": TER_ALFA_1,
-        },
-        headers=headers_admin_alfa,
-    )
-    assert resp_trb.status_code == 201
-    trb_id = resp_trb.json()["id"]
+    trb_id: str | None = None
+    doc_id: str | None = None
+    try:
+        resp_trb = client.post(
+            "/trabalhadores",
+            json={
+                "nome": "Trab Alerta Idempotente QA14",
+                "cpf": _gerar_cpf_ficticio(1401),
+                "terceirizadaId": TER_ALFA_1,
+            },
+            headers=headers_admin_alfa,
+        )
+        assert resp_trb.status_code == 201
+        trb_id = resp_trb.json()["id"]
 
-    resp_up = client.post(
-        f"/trabalhadores/{trb_id}/documentos",
-        files={"arquivo": ("aso_qa14.pdf", io.BytesIO(PDF_FICTICIO), "application/pdf")},
-        data={
-            "tipoDocumentoId": "tip_aso",
-            "dataEmissao": (hoje - datetime.timedelta(days=30)).isoformat(),
-            "validoAte": valido_em_15_dias,
-        },
-        headers=headers_terceirizada_1_alfa,
-    )
-    assert resp_up.status_code == 201
-    doc_id = resp_up.json()["id"]
+        resp_up = client.post(
+            f"/trabalhadores/{trb_id}/documentos",
+            files={"arquivo": ("aso_qa14.pdf", io.BytesIO(PDF_FICTICIO), "application/pdf")},
+            data={
+                "tipoDocumentoId": "tip_aso",
+                "dataEmissao": (hoje - datetime.timedelta(days=30)).isoformat(),
+                "validoAte": valido_em_15_dias,
+            },
+            headers=headers_terceirizada_1_alfa,
+        )
+        assert resp_up.status_code == 201
+        doc_id = resp_up.json()["id"]
 
-    resp_aprov = client.post(f"/documentos/{doc_id}/aprovacao", headers=headers_analista_alfa)
-    assert resp_aprov.status_code == 200
+        resp_aprov = client.post(f"/documentos/{doc_id}/aprovacao", headers=headers_analista_alfa)
+        assert resp_aprov.status_code == 200
 
-    # 1a execução do job no dia -> cria alerta determinístico {documentoId}_VENCE_EM_30_DIAS
-    resp_job_1 = client.post(
-        "/internal/jobs/recalculo-vencimentos",
-        json={"dataReferencia": data_referencia},
-        headers=headers_job,
-    )
-    assert resp_job_1.status_code == 200
-    exec_1: dict[str, Any] = resp_job_1.json()
-    assert exec_1["dataReferencia"] == data_referencia
-    assert exec_1["status"] == "CONCLUIDO"
-    assert exec_1["alertasCriados"] >= 1
-
-    # 2a e 3a execuções no mesmo dia -> idempotência: zero alertas duplicados
-    for _ in range(2):
-        resp_job_re = client.post(
+        # 1a execução do job no dia -> cria alerta determinístico {documentoId}_VENCE_EM_30_DIAS
+        resp_job_1 = client.post(
             "/internal/jobs/recalculo-vencimentos",
             json={"dataReferencia": data_referencia},
             headers=headers_job,
         )
-        assert resp_job_re.status_code == 200
-        exec_re: dict[str, Any] = resp_job_re.json()
-        assert exec_re["status"] == "CONCLUIDO"
-        assert exec_re["alertasCriados"] == 0
+        assert resp_job_1.status_code == 200
+        exec_1: dict[str, Any] = resp_job_1.json()
+        assert exec_1["dataReferencia"] == data_referencia
+        assert exec_1["status"] == "CONCLUIDO"
+        assert exec_1["alertasCriados"] >= 1
 
-    # Confirma via GET /alertas que há exatamente um alerta para (doc_id, VENCE_EM_30_DIAS)
-    resp_alertas = client.get("/alertas", headers=headers_analista_alfa)
-    assert resp_alertas.status_code == 200
-    itens: list[dict[str, Any]] = resp_alertas.json().get("itens", [])
-    alertas_doc = [
-        a for a in itens if a.get("documentoId") == doc_id and a.get("tipo") == "VENCE_EM_30_DIAS"
-    ]
-    assert len(alertas_doc) == 1
-    assert alertas_doc[0]["id"] == f"{doc_id}_VENCE_EM_30_DIAS"
+        # 2a e 3a execuções no mesmo dia -> idempotência: zero alertas duplicados
+        for _ in range(2):
+            resp_job_re = client.post(
+                "/internal/jobs/recalculo-vencimentos",
+                json={"dataReferencia": data_referencia},
+                headers=headers_job,
+            )
+            assert resp_job_re.status_code == 200
+            exec_re: dict[str, Any] = resp_job_re.json()
+            assert exec_re["status"] == "CONCLUIDO"
+            assert exec_re["alertasCriados"] == 0
+
+        # Confirma via GET /alertas que há exatamente um alerta para (doc_id, VENCE_EM_30_DIAS)
+        resp_alertas = client.get("/alertas", headers=headers_analista_alfa)
+        assert resp_alertas.status_code == 200
+        itens: list[dict[str, Any]] = resp_alertas.json().get("itens", [])
+        alertas_doc = [
+            a
+            for a in itens
+            if a.get("documentoId") == doc_id and a.get("tipo") == "VENCE_EM_30_DIAS"
+        ]
+        assert len(alertas_doc) == 1
+        assert alertas_doc[0]["id"] == f"{doc_id}_VENCE_EM_30_DIAS"
+    finally:
+        # Isola estado em memória e no emulador Firestore para não vazar documento com data relativa
+        if doc_id:
+            _BANCO_DOCUMENTOS.get(TNT_ALFA, {}).pop(doc_id, None)
+            _BANCO_ALERTAS.get(TNT_ALFA, {}).pop(f"{doc_id}_VENCE_EM_30_DIAS", None)
+            _BANCO_ALERTAS.get(TNT_ALFA, {}).pop(f"{doc_id}_VENCIDO", None)
+        if trb_id:
+            _BANCO_TRABALHADORES.get(TNT_ALFA, {}).pop(trb_id, None)
+        db = obter_firestore_client()
+        if db is not None:
+            t_ref = db.collection("tenants").document(TNT_ALFA)
+            if doc_id:
+                t_ref.collection("documentos").document(doc_id).delete()
+                t_ref.collection("alertas").document(f"{doc_id}_VENCE_EM_30_DIAS").delete()
+                t_ref.collection("alertas").document(f"{doc_id}_VENCIDO").delete()
+                if trb_id:
+                    (
+                        t_ref.collection("trabalhadores")
+                        .document(trb_id)
+                        .collection("documentos")
+                        .document(doc_id)
+                        .delete()
+                    )
+            if trb_id:
+                t_ref.collection("trabalhadores").document(trb_id).delete()
 
 
 # =============================================================================
