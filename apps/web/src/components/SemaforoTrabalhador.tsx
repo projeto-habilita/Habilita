@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getIdToken } from 'firebase/auth'
+import { consultarJ2, ehDocumentoJ2, mensagemJ2, type DocumentoJ2 } from '../lib/j2'
 import type { SessaoAutenticada } from './LoginPanel'
 import { ErrorState } from './ErrorState'
 import { LoadingState } from './LoadingState'
@@ -10,7 +11,12 @@ type Alocacao = {
   semaforo: 'VERDE' | 'AMARELO' | 'VERMELHO'
   pendencias: Array<{ tipoNome: string; motivo: string }>
 }
-type DadosTrabalhador = { id: string; nome: string; alocacoes: Alocacao[] }
+type DadosTrabalhador = {
+  id: string
+  nome: string
+  alocacoes: Alocacao[]
+  documentos: DocumentoJ2[]
+}
 type Estado =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
@@ -38,7 +44,9 @@ function ehDetalhe(value: unknown): value is DadosTrabalhador {
     typeof v.id === 'string' &&
     typeof v.nome === 'string' &&
     Array.isArray(v.alocacoes) &&
-    v.alocacoes.every(ehAlocacao)
+    v.alocacoes.every(ehAlocacao) &&
+    Array.isArray(v.documentos) &&
+    v.documentos.every(ehDocumentoJ2)
   )
 }
 
@@ -52,10 +60,14 @@ export function SemaforoTrabalhador({
   id,
   sessao,
   trabalhadorId,
+  revisao = 0,
+  tiposDocumento = [],
 }: {
   id: string
   sessao: SessaoAutenticada
   trabalhadorId: string
+  revisao?: number
+  tiposDocumento?: ReadonlyArray<{ id: string; nome: string }>
 }) {
   const [estado, setEstado] = useState<Estado>({ kind: 'loading' })
   const [tentativas, setTentativas] = useState(0)
@@ -65,51 +77,29 @@ export function SemaforoTrabalhador({
     async function carregar() {
       setEstado({ kind: 'loading' })
       try {
-        const token = await getIdToken(sessao.usuario)
-        if (controller.signal.aborted) return
-        const base = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '') ?? ''
         const caminho = `/trabalhadores/${encodeURIComponent(trabalhadorId)}`
-        const resposta = await fetch(base ? `${base}${caminho}` : `/api${caminho}`, {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store',
-          signal: controller.signal,
-        })
+        const dados = await consultarJ2(
+          caminho,
+          () => getIdToken(sessao.usuario),
+          (valor): valor is DadosTrabalhador => ehDetalhe(valor) && valor.id === trabalhadorId,
+          { signal: controller.signal },
+        )
         if (controller.signal.aborted) return
-        if (!resposta.ok) {
-          setEstado({
-            kind: 'error',
-            message:
-              resposta.status === 401
-                ? 'A API não aceitou a sessão (HTTP 401).'
-                : `Não foi possível consultar o semáforo (HTTP ${resposta.status}).`,
-          })
-          return
-        }
-        const dados: unknown = await resposta.json()
-        if (controller.signal.aborted) return
-        if (!ehDetalhe(dados)) {
-          setEstado({
-            kind: 'error',
-            message: 'A API retornou dados incompletos sobre o semáforo.',
-          })
-          return
-        }
         setEstado({ kind: 'success', dados })
-      } catch {
-        if (!controller.signal.aborted)
-          setEstado({ kind: 'error', message: 'Erro ao consultar o semáforo.' })
+      } catch (erro) {
+        if (!controller.signal.aborted) setEstado({ kind: 'error', message: mensagemJ2(erro) })
       }
     }
     void carregar()
     return () => controller.abort()
-  }, [sessao.usuario, trabalhadorId, tentativas])
+  }, [sessao.usuario, trabalhadorId, tentativas, revisao])
 
   return (
     <section id={id} className="semaforo-trabalhador" aria-labelledby={`${id}-titulo`}>
       <h3 id={`${id}-titulo`}>
         {estado.kind === 'success' ? `Semáforo: ${estado.dados.nome}` : 'Semáforo do trabalhador'}
       </h3>
-      {estado.kind === 'loading' && <LoadingState message="Carregando semáforo..." />}
+      {estado.kind === 'loading' && <LoadingState message="Carregando semáforo e documentos..." />}
       {estado.kind === 'error' && (
         <ErrorState message={estado.message} onRetry={() => setTentativas((n) => n + 1)} />
       )}
@@ -140,8 +130,27 @@ export function SemaforoTrabalhador({
               )}
             </div>
           ))}
+          <h4>Documentos enviados</h4>
+          {estado.dados.documentos.length === 0 ? (
+            <p role="status">Nenhum documento enviado.</p>
+          ) : (
+            <ul>
+              {estado.dados.documentos.map((documento) => (
+                <li key={documento.id}>
+                  {tiposDocumento.find((tipo) => tipo.id === documento.tipoDocumentoId)?.nome ??
+                    documento.tipoDocumentoId}
+                  {' — '}
+                  <strong>{documento.statusRevisao}</strong>
+                  {' — válido até '}
+                  <time dateTime={documento.validoAte}>
+                    {documento.validoAte.split('-').reverse().join('/')}
+                  </time>
+                </li>
+              ))}
+            </ul>
+          )}
           <button type="button" onClick={() => setTentativas((n) => n + 1)}>
-            Atualizar semáforo
+            Atualizar detalhes
           </button>
         </>
       )}

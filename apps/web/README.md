@@ -55,3 +55,26 @@ Pré-requisitos: Node.js 24 LTS e `npm`.
    npm run format        # Formatação automática de código com Prettier
    npm run build         # Build estático de produção
    ```
+
+## Tipos da API
+
+O frontend usa os tipos gerados do OpenAPI em `src/lib/openapi.generated.ts`. Rode os comandos abaixo na pasta `apps/web/`. [Revisão do OpenAPI](https://github.com/projeto-habilita/habilita-docs/blob/7f93f39c51b30b5ce70a24e5f4f765c4e9e00770/openapi.yaml)
+
+```bash
+npm exec --yes --package=openapi-typescript@7.13.0 -- openapi-typescript https://raw.githubusercontent.com/projeto-habilita/habilita-docs/7f93f39c51b30b5ce70a24e5f4f765c4e9e00770/openapi.yaml --output src/lib/openapi.generated.ts
+npm exec -- prettier --write src/lib/openapi.generated.ts
+```
+
+Para atualizar o contrato, troque a revisão no comando e no link. O gerador é executado sob demanda e fica fora das dependências do frontend. Os tipos descrevem o contrato, enquanto os validadores conferem as respostas em execução.
+
+### Diferenças observadas na J2
+
+| Ponto                                                                  | OpenAPI                              | API local                                                                                                          |
+| ---------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Papel em `POST /trabalhadores` e `POST /trabalhadores/{id}/documentos` | `admin_contratante` e `terceirizada` | As duas rotas também incluem `analista_sst` na verificação de papel. Os formulários seguem o OpenAPI.              |
+| Nome do tipo documental nas pendências de alocação                     | `tipoDocumentoNome`                  | A resposta usa `tipoNome`. O semáforo continua lendo o campo recebido.                                             |
+| Formato do CPF de entrada                                              | Onze dígitos ou formato pontuado     | O servidor remove caracteres que não são dígitos antes da validação. O formulário usa os dois formatos do OpenAPI. |
+
+Em cadastro como administrador, o seletor usa os registros do tenant retornados por `GET /terceirizadas`. A rota de cadastro hoje exige o ID da terceirizada para esse perfil e o repassa ao repositório sem conferir sua existência no catálogo. Para o perfil terceirizada, a rota usa a claim da sessão e a interface omite esse campo.
+
+As evidências e os resultados da validação local do CP4 estão no [roteiro da J2](tests/evidencias/README.md).
