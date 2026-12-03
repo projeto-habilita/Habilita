@@ -1,5 +1,6 @@
 import type { Papel } from './permissoes.ts'
 import type { components } from './openapi.generated.ts'
+import { ErroApi as ErroJ2, lerJsonApi, requisitarApi, respostaInesperada } from './api.ts'
 
 export const LIMITE_ARQUIVO = 4_400_000
 export const ORIENTACAO_ARQUIVO = 'Envie um PDF ou JPG de até 4,4 MB'
@@ -13,17 +14,11 @@ export type DocumentoJ2 = Pick<
 >
 type ObterToken = () => Promise<string>
 
-class ErroJ2 extends Error {}
-
 export function podeEditarJ2(papel: Papel): papel is 'admin_contratante' | 'terceirizada' {
   return papel === 'admin_contratante' || papel === 'terceirizada'
 }
 
-export function mensagemJ2(erro: unknown): string {
-  return erro instanceof ErroJ2
-    ? erro.message
-    : 'Não foi possível concluir a operação. Tente novamente.'
-}
+export { mensagemFalhaApi as mensagemJ2 } from './api.ts'
 
 export function mensagemHttpJ2(status: number): string {
   switch (status) {
@@ -42,45 +37,25 @@ export function mensagemHttpJ2(status: number): string {
       return `Arquivo muito grande. ${ORIENTACAO_ARQUIVO}.`
     case 415:
       return `Formato não permitido. ${ORIENTACAO_ARQUIVO}.`
-    case 503:
-      return 'O serviço está temporariamente indisponível. Tente novamente.'
     default:
-      return 'O serviço não conseguiu concluir a solicitação. Tente novamente.'
+      return status >= 500
+        ? 'O serviço está temporariamente indisponível.'
+        : 'O serviço não conseguiu concluir a solicitação. Tente novamente.'
   }
 }
 
-const respostaInesperada = () =>
-  new ErroJ2('O serviço retornou uma resposta inesperada. Atualize os dados.')
-
-export async function consultarJ2<T>(
+export function consultarJ2<T>(
   caminho: string,
   obterToken: ObterToken,
   validar: (dados: unknown) => dados is T,
   opcoes: RequestInit,
   mensagemStatus = mensagemHttpJ2,
 ): Promise<T> {
-  const token = await obterToken().catch(() => {
-    throw new ErroJ2(
-      'Não foi possível verificar sua sessão. Verifique a conexão ou entre novamente.',
-    )
-  })
-  opcoes.signal?.throwIfAborted()
-  const base = import.meta.env?.VITE_API_URL?.trim().replace(/\/+$/, '') || '/api'
-  const headers = new Headers(opcoes.headers)
-  headers.set('Authorization', `Bearer ${token}`)
-  const resposta = await fetch(`${base}${caminho}`, {
-    ...opcoes,
-    headers,
-    cache: 'no-store',
-  }).catch(() => {
-    throw new ErroJ2('Não foi possível conectar ao serviço. Verifique a conexão e tente novamente.')
-  })
-  if (!resposta.ok) throw new ErroJ2(mensagemStatus(resposta.status))
-  const dados: unknown = await resposta.json().catch(() => {
-    throw respostaInesperada()
-  })
-  if (!validar(dados)) throw respostaInesperada()
-  return dados
+  return requisitarApi(
+    caminho,
+    { ...opcoes, obterToken, mensagemStatus, escrita: opcoes.method === 'POST', cache: 'no-store' },
+    (resposta) => lerJsonApi(resposta, validar),
+  )
 }
 
 function objeto(dados: unknown): dados is Record<string, unknown> {
@@ -270,5 +245,9 @@ export async function enviarDocumento(
       resposta.tipoDocumentoId === dados.tipoDocumentoId &&
       resposta.statusRevisao === 'PENDENTE',
     { method: 'POST', body: form, signal },
+    (status) =>
+      status === 409
+        ? 'Este arquivo já foi enviado para este trabalhador e tipo de documento e aguarda revisão.'
+        : mensagemHttpJ2(status),
   )
 }

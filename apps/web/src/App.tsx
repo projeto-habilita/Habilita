@@ -4,6 +4,7 @@ import { LoadingState } from './components/LoadingState'
 import { LoginPanel } from './components/LoginPanel'
 import { TrabalhadoresPanel } from './components/TrabalhadoresPanel'
 import { AprovacoesPanel } from './components/AprovacoesPanel'
+import { lerJsonApi, mensagemFalhaApi, requisitarApi } from './lib/api'
 import { permissoesDaInterface } from './lib/permissoes'
 
 type HealthState =
@@ -23,23 +24,15 @@ function HealthBlock() {
     const controller = new AbortController()
     async function verificarAPI(): Promise<void> {
       try {
-        const base = import.meta.env.VITE_API_URL?.replace(/\/+$/, '') ?? ''
-        const response = await fetch(base ? `${base}/healthz` : '/api/healthz', {
-          signal: controller.signal,
-        })
-        if (!response.ok) {
-          setState({ kind: 'error', message: `A API respondeu com HTTP ${response.status}.` })
-          return
-        }
-        const data: unknown = await response.json()
-        if (!isHealthResponse(data)) {
-          setState({ kind: 'error', message: 'Resposta da API em formato inesperado.' })
-          return
-        }
-        setState({ kind: 'success', status: data.status })
-      } catch {
+        const data = await requisitarApi('/healthz', { signal: controller.signal }, (resposta) =>
+          lerJsonApi(resposta, isHealthResponse),
+        )
         if (!controller.signal.aborted) {
-          setState({ kind: 'error', message: 'Não foi possível conectar à API.' })
+          setState({ kind: 'success', status: data.status })
+        }
+      } catch (erro) {
+        if (!controller.signal.aborted) {
+          setState({ kind: 'error', message: mensagemFalhaApi(erro) })
         }
       }
     }
@@ -53,11 +46,23 @@ function HealthBlock() {
   }
 
   return (
-    <section aria-live="polite" aria-label="Estado da API">
-      <h2>Estado da API</h2>
-      {state.kind === 'loading' && <LoadingState message="Verificando conexão com a API..." />}
-      {state.kind === 'success' && <p>API no ar: {state.status}</p>}
-      {state.kind === 'error' && <ErrorState message={state.message} onRetry={tentarNovamente} />}
+    <section aria-labelledby="api-title">
+      <h2 id="api-title" tabIndex={-1}>
+        Estado da API
+      </h2>
+      <LoadingState
+        active={state.kind === 'loading'}
+        message="Verificando conexão com a API..."
+        result={state.kind === 'success' ? `API no ar: ${state.status}` : undefined}
+      />
+      {state.kind === 'error' && (
+        <ErrorState
+          message={state.message}
+          onRetry={tentarNovamente}
+          retryLabel="Tentar novamente verificar a API"
+          retryFocusId="api-title"
+        />
+      )}
     </section>
   )
 }

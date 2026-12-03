@@ -24,6 +24,12 @@
   font-weight: 500;
 }
 
+.loading-state__detail {
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+}
+
 @keyframes loading-spin {
   to {
     transform: rotate(360deg);

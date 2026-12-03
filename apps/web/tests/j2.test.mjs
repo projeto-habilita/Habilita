@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  consultarJ2,
   enviarDocumento,
   formatoArquivo,
   LIMITE_ARQUIVO,
@@ -41,7 +42,7 @@ test('FE-05 busca as páginas seguintes e filtra pela terceirizada do trabalhado
   const incompativel = { id: 'ct_b', terceirizadaId: 'emp_b', identificador: 'Contrato B' }
   const fetch = t.mock.method(globalThis, 'fetch', async (url, opcoes) => {
     assert.equal(opcoes.headers.get('Authorization'), 'Bearer token-ficticio')
-    assert.equal(opcoes.signal, signal)
+    assert.equal(opcoes.signal.aborted, false)
     const consulta = new URL(url, 'https://habilita.example').searchParams
     assert.equal(consulta.has('terceirizadaId'), false)
     return consulta.has('cursor')
@@ -114,6 +115,40 @@ test('FE-05 lista tipos e envia PDF como multipart autenticado, com retorno PEND
   })
   assert.equal((await listarTiposDocumento(token, signal))[0].nome, 'Tipo fictício')
   assert.equal((await enviarDocumento('trb_teste', dados, token, signal)).statusRevisao, 'PENDENTE')
+})
+
+test('FE-09 distingue o HTTP 409 do upload duplicado do vínculo existente', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ detail: 'Detalhe interno' }, { status: 409 }),
+  )
+  await assert.rejects(enviarDocumento('trb_teste', dados, token, signal), {
+    message:
+      'Este arquivo já foi enviado para este trabalhador e tipo de documento e aguarda revisão.',
+  })
+  await assert.rejects(vincularTrabalhador('ct_a', 'trb_teste', token, signal), {
+    message: 'Este trabalhador já está vinculado ao contrato.',
+  })
+  assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('FE-09 consultarJ2 propaga o cancelamento externo ao fetch', async (t) => {
+  const origem = new AbortController()
+  const iniciada = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', (_url, opcoes) => {
+    iniciada.resolve(opcoes.signal)
+    return new Promise((_resolve, rejeitar) => {
+      opcoes.signal.addEventListener('abort', () => rejeitar(opcoes.signal.reason), { once: true })
+    })
+  })
+  const consulta = consultarJ2('/trabalhadores', token, Array.isArray, { signal: origem.signal })
+  const sinalHttp = await iniciada.promise
+  assert.equal(sinalHttp.aborted, false)
+  const motivo = new DOMException('Consulta substituída.', 'AbortError')
+  const falha = assert.rejects(consulta, (erro) => erro === motivo)
+  origem.abort(motivo)
+  await falha
+  assert.equal(sinalHttp.aborted, true)
+  assert.equal(sinalHttp.reason, motivo)
 })
 
 for (const [status, mensagem] of [

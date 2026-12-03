@@ -62,7 +62,7 @@ test('FE-05 cadastro normaliza o formulário e omite a empresa para o perfil ter
 test('FE-05 cadastro percorre o catálogo autenticado de terceirizadas', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', async (url, opcoes) => {
     assert.equal(opcoes.headers.get('Authorization'), 'Bearer token-ficticio')
-    assert.equal(opcoes.signal, signal)
+    assert.equal(opcoes.signal.aborted, false)
     const consulta = new URL(url, 'https://habilita.example')
     assert.equal(consulta.pathname, '/api/terceirizadas')
     if (consulta.searchParams.has('cursor')) {
