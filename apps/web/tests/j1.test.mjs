@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { PRAZO_REQUISICAO_MS } from '../src/lib/api.ts'
 import {
   criarContrato,
   errosNovoContrato,
@@ -89,7 +90,7 @@ test('H01 cria o contrato com o payload OpenAPI e carrega seu detalhe', async (t
   assert.equal(fetch.mock.callCount(), 2)
 })
 
-test('H01 envia toda a matriz selecionada e relê a versão persistida pelo servidor', async (t) => {
+test('H01 envia tipos únicos na matriz e relê a versão persistida pelo servidor', async (t) => {
   let persistido = contrato
   const fetch = t.mock.method(globalThis, 'fetch', async (url, opcoes) => {
     if (opcoes.method === 'PUT') {
@@ -101,7 +102,7 @@ test('H01 envia toda a matriz selecionada e relê a versão persistida pelo serv
     }
     return Response.json(persistido)
   })
-  const matriz = await salvarMatriz(contrato.id, [documento.id], obterToken, signal)
+  const matriz = await salvarMatriz(contrato.id, [documento.id, documento.id], obterToken, signal)
   assert.equal(matriz.versaoMatriz, 1)
   assert.deepEqual((await obterContrato(contrato.id, obterToken, signal)).exigencias, [documento])
   assert.equal(fetch.mock.callCount(), 2)
@@ -116,10 +117,27 @@ test('H01 sinaliza 403 e 404 sem expor o conteúdo da resposta', async (t) => {
   await assert.rejects(obterContrato('fora-do-escopo', obterToken, signal), /fora do seu acesso/)
 })
 
+test('H01 preserva o erro de sessão sem enviar o cadastro ou a matriz', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch')
+  const tokenIndisponivel = async () => {
+    throw new Error('Falha interna no Firebase Auth')
+  }
+  const mensagemEsperada =
+    'Não foi possível verificar sua sessão. Verifique a conexão ou entre novamente.'
+  const informaFalhaDeSessao = (erro) => mensagemJ1(erro) === mensagemEsperada
+
+  await assert.rejects(criarContrato(dados, tokenIndisponivel, signal), informaFalhaDeSessao)
+  await assert.rejects(
+    salvarMatriz(contrato.id, [documento.id], tokenIndisponivel, signal),
+    informaFalhaDeSessao,
+  )
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
 test('H01 orienta a conferência após falha incerta e não reenvia a gravação', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }))
   const conferir = (erro) =>
-    /consulte os contratos antes de enviar novamente/i.test(mensagemJ1(erro))
+    /confira se a operação foi registrada antes de repetir/i.test(mensagemJ1(erro))
   await assert.rejects(salvarMatriz(contrato.id, [documento.id], obterToken, signal), conferir)
   assert.equal(fetch.mock.callCount(), 1)
   fetch.mock.mockImplementation(async () => {
@@ -127,4 +145,29 @@ test('H01 orienta a conferência após falha incerta e não reenvia a gravação
   })
   await assert.rejects(criarContrato(dados, obterToken, signal), conferir)
   assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('H01 informa resultado incerto após timeout no PUT e cancela cadastro ainda sem token', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const envioIniciado = Promise.withResolvers()
+  const fetch = t.mock.method(globalThis, 'fetch', (_url, opcoes) => {
+    envioIniciado.resolve(opcoes)
+    return new Promise(() => {})
+  })
+  const matriz = salvarMatriz(contrato.id, [documento.id], obterToken, signal)
+  const falha = assert.rejects(matriz, /demorou demais.*registrada antes de repetir/)
+  const opcoes = await envioIniciado.promise
+  assert.equal(opcoes.method, 'PUT')
+  t.mock.timers.tick(PRAZO_REQUISICAO_MS)
+  await falha
+  assert.equal(opcoes.signal.aborted, true)
+
+  const controller = new AbortController()
+  const token = Promise.withResolvers()
+  const cadastro = criarContrato(dados, () => token.promise, controller.signal)
+  controller.abort()
+  await assert.rejects(cadastro, { name: 'AbortError' })
+  token.resolve('token-ficticio')
+  await token.promise
+  assert.equal(fetch.mock.callCount(), 1)
 })

@@ -93,7 +93,7 @@ def cadastrar_trabalhador(
     repo: Annotated[TrabalhadoresRepositorio, Depends(obter_repositorio)],
     usuario: Annotated[
         UsuarioAutenticado,
-        Depends(exigir_papeis("admin_contratante", "analista_sst", "terceirizada")),
+        Depends(exigir_papeis("admin_contratante", "terceirizada")),
     ],
 ) -> Trabalhador:
     if usuario.papel == "terceirizada":
@@ -209,7 +209,7 @@ async def enviar_documento(
     repo: Annotated[TrabalhadoresRepositorio, Depends(obter_repositorio)],
     usuario: Annotated[
         UsuarioAutenticado,
-        Depends(exigir_papeis("admin_contratante", "analista_sst", "terceirizada")),
+        Depends(exigir_papeis("admin_contratante", "terceirizada")),
     ],
     dataEmissao: Annotated[str | None, Form()] = None,
 ) -> Documento:

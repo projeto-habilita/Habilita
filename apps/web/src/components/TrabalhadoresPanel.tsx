@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useState } from 'react'
 import { getIdToken } from 'firebase/auth'
 import { eTrabalhador, type Trabalhador } from '../lib/cadastroTrabalhador'
-import { podeEditarJ2 } from '../lib/j2'
+import { consultarJ2, mensagemHttpJ2, mensagemJ2, podeEditarJ2 } from '../lib/j2'
 import { CadastroTrabalhador } from './CadastroTrabalhador'
 import { ErrorState } from './ErrorState'
 import { LoadingState } from './LoadingState'
@@ -33,7 +33,7 @@ function mensagemErro(status: number): string {
   if (status === 401)
     return 'A API não aceitou a sessão (HTTP 401). Se persistir após entrar novamente, contate o suporte.'
   if (status === 403) return 'Seu perfil não tem permissão para listar trabalhadores.'
-  if (status === 503) return 'A API está temporariamente indisponível. Tente novamente.'
+  if (status >= 500) return mensagemHttpJ2(status)
   return `Não foi possível listar os trabalhadores (HTTP ${status}).`
 }
 
@@ -59,42 +59,21 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
 
     async function consultar(): Promise<void> {
       try {
-        const token = await getIdToken(sessao.usuario)
-        if (controller.signal.aborted) return
-
-        const base = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '') ?? ''
-        const url = new URL(
-          base ? `${base}/trabalhadores` : '/api/trabalhadores',
-          window.location.origin,
+        const params = new URLSearchParams({ limite: '20' })
+        if (cursor) params.set('cursor', cursor)
+        const dados = await consultarJ2(
+          `/trabalhadores?${params}`,
+          () => getIdToken(sessao.usuario),
+          ePaginaTrabalhadores,
+          { signal: controller.signal },
+          mensagemErro,
         )
-        url.searchParams.set('limite', '20')
-        if (cursor) url.searchParams.set('cursor', cursor)
-
-        const response = await fetch(url, {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store',
-          signal: controller.signal,
-        })
-        if (!response.ok) {
-          if (!controller.signal.aborted) {
-            setEstado({ kind: 'error', message: mensagemErro(response.status) })
-          }
-          return
-        }
-
-        const dados: unknown = await response.json()
-        if (controller.signal.aborted) return
-        if (!ePaginaTrabalhadores(dados)) {
-          setEstado({ kind: 'error', message: 'A API retornou uma lista em formato inesperado.' })
-          return
-        }
-        setEstado({ kind: 'success', pagina: dados })
-      } catch {
         if (!controller.signal.aborted) {
-          setEstado({
-            kind: 'error',
-            message: 'Não foi possível conectar à API. Verifique sua conexão e tente novamente.',
-          })
+          setEstado({ kind: 'success', pagina: dados })
+        }
+      } catch (erro) {
+        if (!controller.signal.aborted) {
+          setEstado({ kind: 'error', message: mensagemJ2(erro) })
         }
       }
     }
@@ -133,7 +112,9 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
       <div className="trabalhadores-panel__header">
         <div>
           <p className="trabalhadores-panel__eyebrow">Jornada J2</p>
-          <h2 id="j2-title">Trabalhadores</h2>
+          <h2 id="j2-title" tabIndex={-1}>
+            Trabalhadores
+          </h2>
           <p>Dados consultados diretamente na API do Habilita.</p>
         </div>
         <button
@@ -154,8 +135,15 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
           onCadastro={aposCadastro}
         />
       )}
-      {estado.kind === 'loading' && <LoadingState message="Carregando trabalhadores..." />}
-      {estado.kind === 'error' && <ErrorState message={estado.message} onRetry={tentarNovamente} />}
+      <LoadingState active={estado.kind === 'loading'} message="Carregando trabalhadores..." />
+      {estado.kind === 'error' && (
+        <ErrorState
+          message={estado.message}
+          onRetry={tentarNovamente}
+          retryLabel="Tentar novamente carregar trabalhadores"
+          retryFocusId="j2-title"
+        />
+      )}
       {estado.kind === 'success' && trabalhadores.length === 0 && (
         <p role="status" className="trabalhadores-panel__empty">
           Nenhum trabalhador encontrado nesta página.

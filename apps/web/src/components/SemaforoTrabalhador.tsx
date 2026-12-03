@@ -96,12 +96,24 @@ export function SemaforoTrabalhador({
 
   return (
     <section id={id} className="semaforo-trabalhador" aria-labelledby={`${id}-titulo`}>
-      <h3 id={`${id}-titulo`}>
+      <h3 id={`${id}-titulo`} tabIndex={-1}>
         {estado.kind === 'success' ? `Semáforo: ${estado.dados.nome}` : 'Semáforo do trabalhador'}
       </h3>
-      {estado.kind === 'loading' && <LoadingState message="Carregando semáforo e documentos..." />}
+      <LoadingState
+        active={estado.kind === 'loading'}
+        message="Carregando semáforo e documentos..."
+      />
       {estado.kind === 'error' && (
-        <ErrorState message={estado.message} onRetry={() => setTentativas((n) => n + 1)} />
+        <ErrorState
+          headingLevel={4}
+          message={estado.message}
+          onRetry={() => {
+            setEstado({ kind: 'loading' })
+            setTentativas((n) => n + 1)
+          }}
+          retryLabel="Tentar novamente carregar o semáforo"
+          retryFocusId={`${id}-titulo`}
+        />
       )}
       {estado.kind === 'success' && (
         <>

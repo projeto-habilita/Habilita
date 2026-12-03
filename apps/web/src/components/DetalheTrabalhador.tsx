@@ -209,10 +209,11 @@ function AcoesTrabalhador({
     const resultado = feedback?.acao === acao ? feedback : null
     return (
       <>
-        <p role="status">
-          {resultado?.kind === 'loading' && (acao === 'vincular' ? 'Vinculando...' : 'Enviando...')}
-          {resultado?.kind === 'success' && resultado.mensagem}
-        </p>
+        <LoadingState
+          active={resultado?.kind === 'loading'}
+          message={acao === 'vincular' ? 'Vinculando trabalhador...' : 'Enviando documento...'}
+          result={resultado?.kind === 'success' ? resultado.mensagem : undefined}
+        />
         {resultado?.kind === 'error' && <p role="alert">{resultado.mensagem}</p>}
       </>
     )
@@ -221,10 +222,21 @@ function AcoesTrabalhador({
   return (
     <div className="trabalhadores-panel__acoes">
       <section aria-labelledby={`${formularioId}-vinculo`}>
-        <h3 id={`${formularioId}-vinculo`}>Vincular a contrato</h3>
-        {contratos.estado.kind === 'loading' && <LoadingState message="Carregando contratos..." />}
+        <h3 id={`${formularioId}-vinculo`} tabIndex={-1}>
+          Vincular a contrato
+        </h3>
+        <LoadingState
+          active={contratos.estado.kind === 'loading'}
+          message="Carregando contratos..."
+        />
         {contratos.estado.kind === 'error' && (
-          <ErrorState message={contratos.estado.message} onRetry={contratos.tentarNovamente} />
+          <ErrorState
+            headingLevel={4}
+            message={contratos.estado.message}
+            onRetry={contratos.tentarNovamente}
+            retryLabel="Tentar novamente carregar contratos"
+            retryFocusId={`${formularioId}-vinculo`}
+          />
         )}
         {contratos.estado.kind === 'success' &&
           (contratos.estado.itens.length === 0 ? (
@@ -254,12 +266,21 @@ function AcoesTrabalhador({
         {apresentarFeedback('vincular')}
       </section>
       <section aria-labelledby={`${formularioId}-upload`}>
-        <h3 id={`${formularioId}-upload`}>Enviar documento</h3>
-        {tipos.estado.kind === 'loading' && (
-          <LoadingState message="Carregando tipos de documento..." />
-        )}
+        <h3 id={`${formularioId}-upload`} tabIndex={-1}>
+          Enviar documento
+        </h3>
+        <LoadingState
+          active={tipos.estado.kind === 'loading'}
+          message="Carregando tipos de documento..."
+        />
         {tipos.estado.kind === 'error' && (
-          <ErrorState message={tipos.estado.message} onRetry={tipos.tentarNovamente} />
+          <ErrorState
+            headingLevel={4}
+            message={tipos.estado.message}
+            onRetry={tipos.tentarNovamente}
+            retryLabel="Tentar novamente carregar tipos de documento"
+            retryFocusId={`${formularioId}-upload`}
+          />
         )}
         {tipos.estado.kind === 'success' &&
           (tipos.estado.itens.length === 0 ? (

@@ -53,15 +53,14 @@ export function CadastroContrato({
       <button type="button" disabled={salvando} onClick={onVoltar}>
         Voltar aos contratos
       </button>
-      {estado.kind === 'loading' && <LoadingState message="Carregando terceirizadas..." />}
+      <LoadingState active={estado.kind === 'loading'} message="Carregando terceirizadas..." />
       {estado.kind === 'error' && (
         <ErrorState
           title="Não foi possível carregar as terceirizadas"
           message={estado.mensagem}
-          onRetry={() => {
-            document.getElementById(titulo)?.focus()
-            recarregar()
-          }}
+          onRetry={recarregar}
+          retryLabel="Tentar novamente carregar as terceirizadas"
+          retryFocusId={titulo}
         />
       )}
       {estado.kind === 'success' && empresas.length === 0 && (
@@ -125,7 +124,7 @@ export function CadastroContrato({
         </form>
       )}
       {Object.keys(erros).length > 0 && <p role="alert">Confira os campos destacados.</p>}
-      {salvando && <LoadingState message="Criando contrato..." />}
+      <LoadingState active={salvando} message="Criando contrato..." />
       {erro && <p role="alert">{erro}</p>}
     </section>
   )

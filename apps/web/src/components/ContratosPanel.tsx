@@ -95,17 +95,41 @@ export function ContratosPanel({ sessao }: { sessao: SessaoAutenticada }) {
         )}
       </header>
       <div role="status">{sucesso}</div>
+      {podeConsultarEmpresas &&
+        empresas.estado.kind === 'error' &&
+        (tela.kind === 'detalhe' ||
+          (tela.kind === 'lista' &&
+            lista.estado.kind === 'success' &&
+            lista.estado.dados.itens.length > 0)) && (
+          <div>
+            <p role="status">
+              Não foi possível carregar os nomes das terceirizadas. Os contratos exibem o
+              identificador da empresa.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                painel.current?.querySelector<HTMLElement>('[data-j1-titulo]')?.focus()
+                empresas.recarregar()
+              }}
+            >
+              Recarregar nomes das terceirizadas
+            </button>
+          </div>
+        )}
       {tela.kind === 'lista' && (
         <>
-          {lista.estado.kind === 'loading' && <LoadingState message="Carregando contratos..." />}
+          <LoadingState
+            active={lista.estado.kind === 'loading'}
+            message="Carregando contratos..."
+          />
           {lista.estado.kind === 'error' && (
             <ErrorState
               title="Não foi possível carregar os contratos"
               message={lista.estado.mensagem}
-              onRetry={() => {
-                painel.current?.querySelector<HTMLElement>('#j1-title')?.focus()
-                lista.recarregar()
-              }}
+              onRetry={lista.recarregar}
+              retryLabel="Tentar novamente carregar os contratos"
+              retryFocusId="j1-title"
             />
           )}
           {lista.estado.kind === 'success' && (

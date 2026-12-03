@@ -122,12 +122,20 @@ export function CadastroTrabalhador({
 
   return (
     <section className="trabalhadores-panel__cadastro" aria-labelledby={`${id}-titulo`}>
-      <h3 id={`${id}-titulo`}>Cadastrar trabalhador</h3>
-      {administrador && catalogo.kind === 'loading' && (
-        <LoadingState message="Carregando terceirizadas..." />
+      <h3 id={`${id}-titulo`} tabIndex={-1}>
+        Cadastrar trabalhador
+      </h3>
+      {administrador && (
+        <LoadingState active={catalogo.kind === 'loading'} message="Carregando terceirizadas..." />
       )}
       {administrador && catalogo.kind === 'error' && (
-        <ErrorState message={catalogo.mensagem} onRetry={recarregarCatalogo} />
+        <ErrorState
+          headingLevel={4}
+          message={catalogo.mensagem}
+          onRetry={recarregarCatalogo}
+          retryLabel="Tentar novamente carregar terceirizadas"
+          retryFocusId={`${id}-titulo`}
+        />
       )}
       {administrador && catalogo.kind === 'success' && terceirizadas.length === 0 && (
         <p role="status">Nenhuma terceirizada disponível para cadastro.</p>
@@ -184,10 +192,11 @@ export function CadastroTrabalhador({
           </button>
         </fieldset>
       </form>
-      <p role="status">
-        {estado.kind === 'loading' && 'Cadastrando trabalhador...'}
-        {estado.kind === 'success' && 'Trabalhador cadastrado com sucesso.'}
-      </p>
+      <LoadingState
+        active={estado.kind === 'loading'}
+        message="Cadastrando trabalhador..."
+        result={estado.kind === 'success' ? 'Trabalhador cadastrado com sucesso.' : undefined}
+      />
       {estado.kind === 'error' && <p role="alert">{estado.mensagem}</p>}
     </section>
   )

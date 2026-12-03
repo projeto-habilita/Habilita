@@ -1,5 +1,8 @@
 import type { components, operations } from './openapi.generated.ts'
-import { consultarJ2, mensagemHttpJ2, mensagemJ2 } from './j2.ts'
+import { lerJsonApi, requisitarApi } from './api.ts'
+import { mensagemHttpJ2 } from './j2.ts'
+
+export { mensagemFalhaApi as mensagemJ1 } from './api.ts'
 
 export type Contrato = components['schemas']['Contrato']
 type NovoContrato = components['schemas']['NovoContrato']
@@ -47,12 +50,6 @@ function mensagemStatus(status: number) {
   return mensagemHttpJ2(status)
 }
 
-class ResultadoIncerto extends Error {}
-
-export function mensagemJ1(erro: unknown) {
-  return erro instanceof ResultadoIncerto ? erro.message : mensagemJ2(erro)
-}
-
 export function listarContratos(
   cursor: string | null,
   obterToken: ObterToken,
@@ -60,20 +57,23 @@ export function listarContratos(
 ) {
   const params = new URLSearchParams({ limite: '20' })
   if (cursor) params.set('cursor', cursor)
-  return consultarJ2(`/contratos?${params}`, obterToken, ehPagina, { signal }, mensagemStatus)
-}
-
-export function obterContrato(id: string, obterToken: ObterToken, signal: AbortSignal) {
-  return consultarJ2(
-    `/contratos/${encodeURIComponent(id)}`,
-    obterToken,
-    (valor): valor is Contrato => ehContrato(valor) && valor.id === id,
-    { signal },
-    mensagemStatus,
+  return requisitarApi(
+    `/contratos?${params}`,
+    { obterToken, signal, mensagemStatus, cache: 'no-store' },
+    (resposta) => lerJsonApi(resposta, ehPagina),
   )
 }
 
-async function gravarContrato(
+export function obterContrato(id: string, obterToken: ObterToken, signal: AbortSignal) {
+  return requisitarApi(
+    `/contratos/${encodeURIComponent(id)}`,
+    { obterToken, signal, mensagemStatus, cache: 'no-store' },
+    (resposta) =>
+      lerJsonApi(resposta, (valor): valor is Contrato => ehContrato(valor) && valor.id === id),
+  )
+}
+
+function gravarContrato(
   caminho: string,
   method: 'POST' | 'PUT',
   payload: NovoContrato | Matriz,
@@ -81,30 +81,19 @@ async function gravarContrato(
   signal: AbortSignal,
   validar = ehContrato,
 ) {
-  let rejeicaoDefinitiva = false
-  try {
-    return await consultarJ2(
-      caminho,
+  return requisitarApi(
+    caminho,
+    {
+      method,
+      body: JSON.stringify(payload),
+      headers: { 'Content-Type': 'application/json' },
       obterToken,
-      validar,
-      {
-        method,
-        body: JSON.stringify(payload),
-        headers: { 'Content-Type': 'application/json' },
-        signal,
-      },
-      (status) => {
-        rejeicaoDefinitiva = status >= 400 && status < 500 && status !== 408
-        return mensagemStatus(status)
-      },
-    )
-  } catch (erro) {
-    if (signal.aborted || rejeicaoDefinitiva) throw erro
-    throw new ResultadoIncerto(
-      'Não foi possível confirmar a gravação. Consulte os contratos antes de enviar novamente.',
-      { cause: erro },
-    )
-  }
+      signal,
+      mensagemStatus,
+      cache: 'no-store',
+    },
+    (resposta) => lerJsonApi(resposta, validar),
+  )
 }
 
 export function criarContrato(payload: NovoContrato, obterToken: ObterToken, signal: AbortSignal) {
@@ -120,7 +109,7 @@ export function salvarMatriz(
   return gravarContrato(
     `/contratos/${encodeURIComponent(id)}/exigencias`,
     'PUT',
-    { tipoDocumentoIds },
+    { tipoDocumentoIds: [...new Set(tipoDocumentoIds)] },
     obterToken,
     signal,
     (valor): valor is Contrato => ehContrato(valor) && valor.id === id,

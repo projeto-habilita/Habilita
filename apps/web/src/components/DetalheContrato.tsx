@@ -84,9 +84,10 @@ function EditorMatriz({
 
   function mudarTipo(id: string, marcado: boolean) {
     setSucesso('')
-    setSelecionados((atuais) =>
-      marcado ? [...atuais, id] : atuais.filter((atual) => atual !== id),
-    )
+    setSelecionados((atuais) => {
+      if (!marcado) return atuais.filter((atual) => atual !== id)
+      return atuais.includes(id) ? atuais : [...atuais, id]
+    })
   }
 
   function salvar(evento: FormEvent<HTMLFormElement>) {
@@ -116,15 +117,14 @@ function EditorMatriz({
       <h5 id={titulo} tabIndex={-1}>
         Editar exigências
       </h5>
-      {estado.kind === 'loading' && <LoadingState message="Carregando tipos de documento..." />}
+      <LoadingState active={estado.kind === 'loading'} message="Carregando tipos de documento..." />
       {estado.kind === 'error' && (
         <ErrorState
           title="Não foi possível carregar os tipos de documento"
           message={estado.mensagem}
-          onRetry={() => {
-            document.getElementById(titulo)?.focus()
-            recarregar()
-          }}
+          onRetry={recarregar}
+          retryLabel="Tentar novamente carregar os tipos de documento"
+          retryFocusId={titulo}
         />
       )}
       {estado.kind === 'success' && tipos.length === 0 && (
@@ -157,7 +157,7 @@ function EditorMatriz({
           </fieldset>
         </form>
       )}
-      {salvando && <LoadingState message="Salvando matriz de exigências..." />}
+      <LoadingState active={salvando} message="Salvando matriz de exigências..." />
       {erro && <p role="alert">{erro}</p>}
       <p role="status">{sucesso}</p>
     </section>
@@ -191,14 +191,13 @@ export function DetalheContrato({
       <button type="button" onClick={onVoltar}>
         Voltar aos contratos
       </button>
-      {estado.kind === 'loading' && <LoadingState message="Carregando contrato..." />}
+      <LoadingState active={estado.kind === 'loading'} message="Carregando contrato..." />
       {estado.kind === 'error' && (
         <ErrorState
           message={estado.mensagem}
-          onRetry={() => {
-            document.getElementById(titulo)?.focus()
-            recarregar()
-          }}
+          onRetry={recarregar}
+          retryLabel="Tentar novamente carregar o contrato"
+          retryFocusId={titulo}
         />
       )}
       {estado.kind === 'success' && (
