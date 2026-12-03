@@ -19,7 +19,6 @@ Endpoints previstos para implementação completa na Semana 4 (01/11/2026).
 from pathlib import Path
 from typing import Any
 
-import pytest
 from fastapi.testclient import TestClient
 
 from .conftest import (
@@ -173,15 +172,11 @@ def test_h19_ca5_t_iso_03_injecao_tenant_id_criacao_contrato_isolado_no_tenant_d
         assert contrato_criado.get("tenantId", TNT_ALFA) == TNT_ALFA
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="Rota POST /liberacoes/consultas prevista para implementação na Semana 4 (ADR 0008).",
-)
 def test_h19_ca1_t_iso_04_portaria_consulta_cpf_outro_tenant_retorna_nao_cadastrado(
     client: TestClient,
     headers_porteiro_alfa: dict[str, str],
 ) -> None:
-    """T-ISO-04 (H19.CA1): Portaria de A consulta CPF que só existe no Tenant B.
+    """T-ISO-04 (H19.CA1 / H04.CA3 / ADR 0008): Portaria de A consulta CPF que só existe em B.
 
     Dado:
         Um porteiro do Tenant Alfa consultando liberação de acesso na portaria.
@@ -189,9 +184,9 @@ def test_h19_ca1_t_iso_04_portaria_consulta_cpf_outro_tenant_retorna_nao_cadastr
         Consulta via POST /liberacoes/consultas um CPF que está cadastrado apenas
         no Tenant Beta (trb_beta_1).
     Então:
-        A consulta responde 200 com resultado="NAO_CADASTRADO".
-        Nenhum dado pessoal do trabalhador do Tenant Beta (nome, empresa, contratos)
-        pode ser revelado ao porteiro do Tenant Alfa.
+        A consulta responde 200 com resultado="NAO_CADASTRADO", conforme ADR 0008
+        (sem campo `trabalhador`, sem `contratos`/`contratosAptos` e sem vazar
+        nenhum dado pessoal do trabalhador do Tenant Beta).
     """
     payload_consulta = {
         "cpf": CPF_TRB_BETA_1,  # CPF pertencente a Alexandre Pires Barbosa (tnt_beta)
@@ -212,10 +207,14 @@ def test_h19_ca1_t_iso_04_portaria_consulta_cpf_outro_tenant_retorna_nao_cadastr
         f"Esperado 'NAO_CADASTRADO', mas obteve '{resultado.get('resultado')}'"
     )
 
-    # Valida que não houve vazamento de dados do trabalhador de B
-    assert "trabalhador" not in resultado or resultado.get("trabalhador") is None
-    assert resultado.get("contratosAptos") == []
+    # Contrato mínimo da ADR 0008 (sem trabalhador, contratos ou metadados do outro tenant)
+    assert set(resultado.keys()) == {"consultaId", "resultado", "orientacao", "expiraEm"}
+    assert "trabalhador" not in resultado
+    assert "contratosAptos" not in resultado
+    assert "contratos" not in resultado
+    assert CPF_TRB_BETA_1 not in resposta.text
     assert "Alexandre Pires Barbosa" not in resposta.text
+    assert TNT_BETA not in resposta.text
 
 
 def test_h19_ca3_t_iso_05_terceirizada_acessa_trabalhador_outra_terceirizada_retorna_404(

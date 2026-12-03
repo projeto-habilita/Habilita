@@ -13,6 +13,20 @@ if (ALVO !== "local" && ALVO !== "producao") {
   );
 }
 
+const CENARIO = (__ENV.CENARIO || "padrao").trim().toLowerCase();
+const CENARIOS_VALIDOS = ["padrao", "portaria_1000", "completo"];
+if (!CENARIOS_VALIDOS.includes(CENARIO)) {
+  throw new Error(
+    `ABORTADO: __ENV.CENARIO inválido ("${CENARIO}"). Valores aceitos: ${CENARIOS_VALIDOS.join(", ")}.`,
+  );
+}
+
+if (ALVO === "producao" && CENARIO !== "padrao") {
+  throw new Error(
+    `ABORTADO (ADR 0012): cenário "${CENARIO}" realiza escrita/seed de trabalhadores e só pode rodar com ALVO=local.`,
+  );
+}
+
 const BASE_URL = (__ENV.BASE_URL || (ALVO === "local" ? "http://127.0.0.1:8000" : ""))
   .trim()
   .replace(/\/+$/, "");
@@ -72,39 +86,124 @@ if (ALVO === "producao") {
   }
 }
 
+// Parâmetros do cenário Portaria com 1.000 trabalhadores (H04.CA5 / HB-06: p95 <= 800 ms)
+const H04_CA5_META_P95_MS = 800;
+const PORTARIA_TRABALHADORES = Number(__ENV.PORTARIA_TRABALHADORES || 1000);
+const PORTARIA_ALOCADOS = Number(__ENV.PORTARIA_ALOCADOS || 20);
+const PORTARIA_RPS = Number(__ENV.PORTARIA_RPS || 8);
+const PORTARIA_DURATION_S = Number(__ENV.PORTARIA_DURATION_S || 60);
+const PORTARIA_VUS = Number(__ENV.PORTARIA_VUS || 10);
+// Pool de porteiros locais dimensionado para manter cada usuário abaixo do rate limit (30/min)
+const PORTARIA_PORTEIROS = Number(
+  __ENV.PORTARIA_PORTEIROS || Math.max(20, Math.ceil((PORTARIA_RPS * 60) / 25)),
+);
+
+if (
+  CENARIO !== "padrao" &&
+  (!Number.isInteger(PORTARIA_TRABALHADORES) ||
+    PORTARIA_TRABALHADORES < 1 ||
+    !Number.isFinite(PORTARIA_RPS) ||
+    PORTARIA_RPS < 1 ||
+    !Number.isFinite(PORTARIA_DURATION_S) ||
+    PORTARIA_DURATION_S < 1 ||
+    !Number.isInteger(PORTARIA_VUS) ||
+    PORTARIA_VUS < 1 ||
+    !Number.isInteger(PORTARIA_PORTEIROS) ||
+    PORTARIA_PORTEIROS < 1)
+) {
+  throw new Error(
+    `ABORTADO: parâmetros inválidos para cenário ${CENARIO} (trabalhadores=${PORTARIA_TRABALHADORES}, rps=${PORTARIA_RPS}, duracao=${PORTARIA_DURATION_S}, vus=${PORTARIA_VUS}, porteiros=${PORTARIA_PORTEIROS}).`,
+  );
+}
+
 const SUMMARY_OUT = (__ENV.K6_SUMMARY_OUT || "/out/k6-resumo-cp4.json").trim();
 
 // =============================================================================
 // Configuração de execução e thresholds
 // =============================================================================
-export const options =
-  ALVO === "local"
-    ? {
-        vus: 20,
-        duration: "60s",
-        thresholds: {
-          http_req_failed: ["rate<0.01"],
-          "http_req_duration{tipo:leitura}": ["p(95)<800"],
-          "http_req_duration{tipo:escrita}": ["p(95)<1500"],
+function construirOptions() {
+  if (ALVO === "producao") {
+    return {
+      scenarios: {
+        fumaca_producao_adr0012: {
+          executor: "constant-arrival-rate",
+          rate: PROD_RPS,
+          timeUnit: "1s",
+          duration: `${PROD_DURATION_S}s`,
+          preAllocatedVUs: PROD_VUS,
+          maxVUs: PROD_VUS,
         },
-      }
-    : {
-        scenarios: {
-          fumaca_producao_adr0012: {
-            executor: "constant-arrival-rate",
-            rate: PROD_RPS,
-            timeUnit: "1s",
-            duration: `${PROD_DURATION_S}s`,
-            preAllocatedVUs: PROD_VUS,
-            maxVUs: PROD_VUS,
-          },
+      },
+      thresholds: {
+        http_req_failed: ["rate<0.01"],
+        "http_reqs{tipo:leitura}": [`count<=${ADR0012_MAX_REQS}`],
+        "http_req_duration{tipo:leitura}": ["p(95)<800"],
+      },
+    };
+  }
+
+  if (CENARIO === "portaria_1000") {
+    return {
+      setupTimeout: "300s",
+      scenarios: {
+        portaria_1000_h04_ca5: {
+          executor: "constant-arrival-rate",
+          exec: "executarPortaria1000",
+          rate: PORTARIA_RPS,
+          timeUnit: "1s",
+          duration: `${PORTARIA_DURATION_S}s`,
+          preAllocatedVUs: PORTARIA_VUS,
+          maxVUs: Math.max(PORTARIA_VUS * 2, 20),
         },
-        thresholds: {
-          http_req_failed: ["rate<0.01"],
-          "http_reqs{tipo:leitura}": [`count<=${ADR0012_MAX_REQS}`],
-          "http_req_duration{tipo:leitura}": ["p(95)<800"],
+      },
+      thresholds: {
+        http_req_failed: ["rate<0.01"],
+        "http_req_duration{tipo:portaria}": [`p(95)<=${H04_CA5_META_P95_MS}`],
+      },
+    };
+  }
+
+  if (CENARIO === "completo") {
+    return {
+      setupTimeout: "300s",
+      scenarios: {
+        carga_padrao_j1_j3: {
+          executor: "constant-vus",
+          exec: "default",
+          vus: 20,
+          duration: "60s",
         },
-      };
+        portaria_1000_h04_ca5: {
+          executor: "constant-arrival-rate",
+          exec: "executarPortaria1000",
+          rate: PORTARIA_RPS,
+          timeUnit: "1s",
+          duration: `${PORTARIA_DURATION_S}s`,
+          preAllocatedVUs: PORTARIA_VUS,
+          maxVUs: Math.max(PORTARIA_VUS * 2, 20),
+        },
+      },
+      thresholds: {
+        http_req_failed: ["rate<0.01"],
+        "http_req_duration{tipo:leitura}": ["p(95)<800"],
+        "http_req_duration{tipo:escrita}": ["p(95)<1500"],
+        "http_req_duration{tipo:portaria}": [`p(95)<=${H04_CA5_META_P95_MS}`],
+      },
+    };
+  }
+
+  return {
+    vus: 20,
+    duration: "60s",
+    thresholds: {
+      http_req_failed: ["rate<0.01"],
+      "http_req_duration{tipo:leitura}": ["p(95)<800"],
+      "http_req_duration{tipo:escrita}": ["p(95)<1500"],
+    },
+  };
+}
+
+export const options = construirOptions();
 
 // =============================================================================
 // Utilitários locais
@@ -134,6 +233,67 @@ function autenticarEmulador(email, senha) {
   return body.idToken;
 }
 
+function garantirPorteiroEmulador(email, senha) {
+  const signUpUrl = `${AUTH_EMULATOR_URL}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-habilita-key`;
+  let localId = null;
+
+  const respSignUp = http.post(
+    signUpUrl,
+    JSON.stringify({
+      email,
+      password: senha,
+      returnSecureToken: true,
+    }),
+    { headers: { "Content-Type": "application/json" } },
+  );
+
+  if (respSignUp.status === 200) {
+    localId = respSignUp.json("localId");
+  } else {
+    const signInUrl = `${AUTH_EMULATOR_URL}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-habilita-key`;
+    const respSignIn = http.post(
+      signInUrl,
+      JSON.stringify({
+        email,
+        password: senha,
+        returnSecureToken: true,
+      }),
+      { headers: { "Content-Type": "application/json" } },
+    );
+    if (respSignIn.status !== 200) {
+      fail(
+        `Falha ao criar/obter porteiro sintético '${email}' no Auth Emulator: HTTP ${respSignIn.status} - ${respSignIn.body}`,
+      );
+    }
+    localId = respSignIn.json("localId");
+  }
+
+  const updateUrl = `${AUTH_EMULATOR_URL}/identitytoolkit.googleapis.com/v1/accounts:update?key=demo-habilita-key`;
+  const respClaims = http.post(
+    updateUrl,
+    JSON.stringify({
+      localId,
+      customAttributes: JSON.stringify({
+        tenantId: "tnt_alfa",
+        papel: "porteiro",
+      }),
+    }),
+    {
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer owner",
+      },
+    },
+  );
+  if (respClaims.status !== 200) {
+    fail(
+      `Falha ao atribuir claims do porteiro sintético '${email}': HTTP ${respClaims.status} - ${respClaims.body}`,
+    );
+  }
+
+  return autenticarEmulador(email, senha);
+}
+
 function gerarCpfFicticio(semente) {
   const base = String(300000000 + (semente % 599999999)).padStart(9, "0");
   const d = base.split("").map((n) => Number(n));
@@ -158,6 +318,140 @@ function gerarCpfFicticio(semente) {
   return d.join("");
 }
 
+function dataIsoComDeslocamento(dias) {
+  const dt = new Date(Date.now() + dias * 24 * 60 * 60 * 1000);
+  return dt.toISOString().slice(0, 10);
+}
+
+function semearTrabalhadoresPortaria(
+  tokenAdmin,
+  tokenTerc,
+  tokenAnalista,
+  contratoCargaId,
+  quantidade,
+  totalAlocados,
+) {
+  const headersAdminJson = {
+    Authorization: `Bearer ${tokenAdmin}`,
+    "Content-Type": "application/json",
+  };
+  const headersTercJson = {
+    Authorization: `Bearer ${tokenTerc}`,
+    "Content-Type": "application/json",
+  };
+  const headersAnalistaJson = {
+    Authorization: `Bearer ${tokenAnalista}`,
+    "Content-Type": "application/json",
+  };
+
+  // Configura exigência de ASO no contrato de carga para exercitar LIBERADO (verde/amarelo) e BLOQUEADO
+  const respExig = http.put(
+    `${BASE_URL}/contratos/${contratoCargaId}/exigencias`,
+    JSON.stringify({ tipoDocumentoIds: ["tdoc_aso"] }),
+    { headers: headersAdminJson },
+  );
+  if (respExig.status !== 200) {
+    fail(
+      `Falha ao configurar exigências do contrato de carga (${contratoCargaId}): HTTP ${respExig.status} - ${respExig.body}`,
+    );
+  }
+
+  // Semente deslocada por timestamp para permitir múltiplas rodadas sem colisão de CPF
+  const sementeBase = 100000 + (Math.floor(Date.now() / 1000) % 400000) * 1000;
+  const cpfsPortaria = [];
+  const trabalhadoresCriados = [];
+  const tamanhoLote = 50;
+
+  for (let inicio = 0; inicio < quantidade; inicio += tamanhoLote) {
+    const fim = Math.min(inicio + tamanhoLote, quantidade);
+    const requisicoes = [];
+    const cpfsLote = [];
+
+    for (let i = inicio; i < fim; i += 1) {
+      const cpf = gerarCpfFicticio(sementeBase + i);
+      cpfsLote.push(cpf);
+      requisicoes.push([
+        "POST",
+        `${BASE_URL}/trabalhadores`,
+        JSON.stringify({
+          nome: `Trabalhador Carga Portaria ${String(i + 1).padStart(4, "0")}`,
+          cpf,
+        }),
+        { headers: headersTercJson },
+      ]);
+    }
+
+    const respostas = http.batch(requisicoes);
+    for (let j = 0; j < respostas.length; j += 1) {
+      const resp = respostas[j];
+      const cpf = cpfsLote[j];
+      if (resp.status === 201) {
+        cpfsPortaria.push(cpf);
+        trabalhadoresCriados.push({ id: resp.json("id"), cpf });
+      } else if (resp.status === 409) {
+        cpfsPortaria.push(cpf);
+      } else {
+        fail(
+          `Falha ao semear trabalhador da portaria (${inicio + j + 1}/${quantidade}): HTTP ${resp.status} - ${resp.body}`,
+        );
+      }
+    }
+  }
+
+  // Aloca amostra representativa no contrato vigente: metade LIBERADO (verde + amarelo), metade BLOQUEADO
+  const limiteAlocacao = Math.min(totalAlocados, trabalhadoresCriados.length);
+  const metadeLiberados = Math.ceil(limiteAlocacao / 2);
+  const validoVerde = dataIsoComDeslocamento(180);
+  const validoAmarelo = dataIsoComDeslocamento(15);
+
+  for (let i = 0; i < limiteAlocacao; i += 1) {
+    const trb = trabalhadoresCriados[i];
+    if (i < metadeLiberados) {
+      const validoAte = i < 2 ? validoAmarelo : validoVerde;
+      const respUp = http.post(
+        `${BASE_URL}/trabalhadores/${trb.id}/documentos`,
+        {
+          arquivo: http.file(PDF_FICTICIO, `aso_portaria_${i + 1}.pdf`, "application/pdf"),
+          tipoDocumentoId: "tdoc_aso",
+          validoAte,
+          dataEmissao: dataIsoComDeslocamento(-30),
+        },
+        { headers: { Authorization: `Bearer ${tokenTerc}` } },
+      );
+      if (respUp.status !== 201) {
+        fail(`Falha no upload de ASO do trabalhador ${trb.id}: HTTP ${respUp.status} - ${respUp.body}`);
+      }
+      const docId = respUp.json("id");
+      const respAprov = http.post(
+        `${BASE_URL}/documentos/${docId}/aprovacao`,
+        JSON.stringify({ validoAte }),
+        { headers: headersAnalistaJson },
+      );
+      if (respAprov.status !== 200) {
+        fail(`Falha ao aprovar ASO ${docId}: HTTP ${respAprov.status} - ${respAprov.body}`);
+      }
+    }
+
+    const respAloc = http.post(
+      `${BASE_URL}/contratos/${contratoCargaId}/alocacoes`,
+      JSON.stringify({ trabalhadorId: trb.id }),
+      { headers: headersAdminJson },
+    );
+    if (respAloc.status !== 201 && respAloc.status !== 409) {
+      fail(`Falha ao alocar trabalhador ${trb.id}: HTTP ${respAloc.status} - ${respAloc.body}`);
+    }
+  }
+
+  return {
+    cpfsPortaria,
+    cpfsNaoCadastrados: [
+      gerarCpfFicticio(sementeBase + quantidade + 101),
+      gerarCpfFicticio(sementeBase + quantidade + 102),
+      gerarCpfFicticio(sementeBase + quantidade + 103),
+    ],
+  };
+}
+
 // =============================================================================
 // Setup: autentica via Firebase Auth Emulator e prepara recursos isolados
 // =============================================================================
@@ -169,12 +463,16 @@ export function setup() {
     }
     return {
       alvo: ALVO,
+      cenario: CENARIO,
       tokenAdmin: tokenProd,
       tokenTerc: tokenProd,
       tokenAnalista: tokenProd,
       tokenPorteiro: tokenProd,
+      tokensPorteiros: [tokenProd],
       contratoCargaId: null,
       trabalhadorCargaId: null,
+      cpfsPortaria: [],
+      cpfsNaoCadastrados: [],
     };
   }
 
@@ -190,8 +488,8 @@ export function setup() {
     JSON.stringify({
       identificador: `CTR-CARGA-${Date.now()}`,
       terceirizadaId: "ter_alfa_1",
-      dataInicio: "2026-01-01",
-      dataFim: "2027-12-31",
+      dataInicio: dataIsoComDeslocamento(-30),
+      dataFim: dataIsoComDeslocamento(365),
     }),
     {
       headers: {
@@ -206,38 +504,110 @@ export function setup() {
   const contratoCargaId = respCtr.json("id");
 
   // Cria trabalhador dedicado para uploads concorrentes sem inflar coleção de trabalhadores
-  const cpfSetup = gerarCpfFicticio(99991);
-  const respTrb = http.post(
-    `${BASE_URL}/trabalhadores`,
-    JSON.stringify({
-      nome: "Trabalhador Carga K6",
-      cpf: cpfSetup,
-    }),
-    {
-      headers: {
-        Authorization: `Bearer ${tokenTerc}`,
-        "Content-Type": "application/json",
+  let trabalhadorCargaId = null;
+  if (CENARIO === "padrao" || CENARIO === "completo") {
+    const cpfSetup = gerarCpfFicticio(99991 + (Math.floor(Date.now() / 1000) % 50000));
+    const respTrb = http.post(
+      `${BASE_URL}/trabalhadores`,
+      JSON.stringify({
+        nome: "Trabalhador Carga K6",
+        cpf: cpfSetup,
+      }),
+      {
+        headers: {
+          Authorization: `Bearer ${tokenTerc}`,
+          "Content-Type": "application/json",
+        },
       },
-    },
-  );
-  if (respTrb.status !== 201) {
-    fail(`Falha ao preparar trabalhador de carga no setup: HTTP ${respTrb.status} - ${respTrb.body}`);
+    );
+    if (respTrb.status !== 201) {
+      fail(
+        `Falha ao preparar trabalhador de carga no setup: HTTP ${respTrb.status} - ${respTrb.body}`,
+      );
+    }
+    trabalhadorCargaId = respTrb.json("id");
   }
-  const trabalhadorCargaId = respTrb.json("id");
+
+  let tokensPorteiros = [tokenPorteiro];
+  let cpfsPortaria = [];
+  let cpfsNaoCadastrados = [];
+
+  if (CENARIO === "portaria_1000" || CENARIO === "completo") {
+    const seedPortaria = semearTrabalhadoresPortaria(
+      tokenAdmin,
+      tokenTerc,
+      tokenAnalista,
+      contratoCargaId,
+      PORTARIA_TRABALHADORES,
+      PORTARIA_ALOCADOS,
+    );
+    cpfsPortaria = seedPortaria.cpfsPortaria;
+    cpfsNaoCadastrados = seedPortaria.cpfsNaoCadastrados;
+
+    // Provisiona pool local de porteiros no Auth Emulator para respeitar rate limit (30/min/usuário)
+    tokensPorteiros = [tokenPorteiro];
+    for (let i = 1; i < PORTARIA_PORTEIROS; i += 1) {
+      const emailPorteiro = `porteiro.carga.${i}@demo.habilita.test`;
+      tokensPorteiros.push(garantirPorteiroEmulador(emailPorteiro, demoPass));
+    }
+  }
 
   return {
     alvo: ALVO,
+    cenario: CENARIO,
     tokenAdmin,
     tokenTerc,
     tokenAnalista,
     tokenPorteiro,
+    tokensPorteiros,
     contratoCargaId,
     trabalhadorCargaId,
+    cpfsPortaria,
+    cpfsNaoCadastrados,
   };
 }
 
 // =============================================================================
-// Execução por VU
+// Cenário Portaria com 1.000 trabalhadores no tenant (H04.CA5 / HB-06)
+// =============================================================================
+export function executarPortaria1000(data) {
+  const iter = exec.scenario.iterationInTest;
+  const token = data.tokensPorteiros[iter % data.tokensPorteiros.length];
+
+  // 90% consultas de CPFs do universo de 1.000 trabalhadores (LIBERADO/BLOQUEADO) e 10% NAO_CADASTRADO
+  const consultarNaoCadastrado = iter % 10 === 9 && data.cpfsNaoCadastrados.length > 0;
+  const cpf = consultarNaoCadastrado
+    ? data.cpfsNaoCadastrados[iter % data.cpfsNaoCadastrados.length]
+    : data.cpfsPortaria[iter % data.cpfsPortaria.length];
+
+  const resp = http.post(
+    `${BASE_URL}/liberacoes/consultas`,
+    JSON.stringify({ cpf }),
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      tags: { tipo: "portaria", rota: "POST /liberacoes/consultas" },
+    },
+  );
+
+  check(resp, {
+    "POST /liberacoes/consultas == 200": (r) => r.status === 200,
+    "POST /liberacoes/consultas resultado válido": (r) => {
+      if (r.status !== 200) {
+        return false;
+      }
+      const res = r.json("resultado");
+      return res === "LIBERADO" || res === "BLOQUEADO" || res === "NAO_CADASTRADO";
+    },
+    "POST /liberacoes/consultas sem vazar CPF bruto (ADR 0008)": (r) =>
+      typeof r.body === "string" && !r.body.includes(cpf),
+  });
+}
+
+// =============================================================================
+// Execução padrão por VU (J1-J3 local ou fumaça produção ADR 0012)
 // =============================================================================
 export default function (data) {
   if (data.alvo === "producao") {
@@ -344,17 +714,22 @@ export default function (data) {
 }
 
 // =============================================================================
-// Resumo estruturado para evidência do CP4
+// Resumo estruturado para evidência do CP4 / H04.CA5 (HB-06)
 // =============================================================================
 export function handleSummary(data) {
   const metricaLeitura = data.metrics["http_req_duration{tipo:leitura}"];
   const metricaEscrita = data.metrics["http_req_duration{tipo:escrita}"];
+  const metricaPortaria = data.metrics["http_req_duration{tipo:portaria}"];
   const metricaGlobal = data.metrics.http_req_duration;
   const metricaReqs = data.metrics.http_reqs;
   const metricaFalhas = data.metrics.http_req_failed;
 
-  const p95Leitura = metricaLeitura && metricaLeitura.values ? metricaLeitura.values["p(95)"] : null;
-  const p95Escrita = metricaEscrita && metricaEscrita.values ? metricaEscrita.values["p(95)"] : null;
+  const p95Leitura =
+    metricaLeitura && metricaLeitura.values ? metricaLeitura.values["p(95)"] : null;
+  const p95Escrita =
+    metricaEscrita && metricaEscrita.values ? metricaEscrita.values["p(95)"] : null;
+  const p95Portaria =
+    metricaPortaria && metricaPortaria.values ? metricaPortaria.values["p(95)"] : null;
   const p95Global = metricaGlobal && metricaGlobal.values ? metricaGlobal.values["p(95)"] : null;
   const totalReqs = metricaReqs && metricaReqs.values ? metricaReqs.values.count : 0;
   const rps = metricaReqs && metricaReqs.values ? metricaReqs.values.rate : 0;
@@ -367,26 +742,59 @@ export function handleSummary(data) {
     return Object.values(metrica.thresholds).every((t) => t.ok === true);
   });
 
+  const configuracao =
+    ALVO === "producao"
+      ? {
+          adr: "ADR-0012",
+          cenario: CENARIO,
+          vus: PROD_VUS,
+          rps: PROD_RPS,
+          duration: `${PROD_DURATION_S}s`,
+          tetoRequisicoes: ADR0012_MAX_REQS,
+        }
+      : CENARIO === "portaria_1000"
+        ? {
+            cenario: CENARIO,
+            requisito: "H04.CA5 / HB-06",
+            trabalhadoresTenant: PORTARIA_TRABALHADORES,
+            trabalhadoresAlocadosAmostra: PORTARIA_ALOCADOS,
+            porteirosPool: PORTARIA_PORTEIROS,
+            rps: PORTARIA_RPS,
+            vus: PORTARIA_VUS,
+            duration: `${PORTARIA_DURATION_S}s`,
+            metaP95Ms: H04_CA5_META_P95_MS,
+          }
+        : CENARIO === "completo"
+          ? {
+              cenario: CENARIO,
+              padrao: { vus: 20, duration: "60s" },
+              portaria_1000: {
+                requisito: "H04.CA5 / HB-06",
+                trabalhadoresTenant: PORTARIA_TRABALHADORES,
+                trabalhadoresAlocadosAmostra: PORTARIA_ALOCADOS,
+                porteirosPool: PORTARIA_PORTEIROS,
+                rps: PORTARIA_RPS,
+                vus: PORTARIA_VUS,
+                duration: `${PORTARIA_DURATION_S}s`,
+                metaP95Ms: H04_CA5_META_P95_MS,
+              },
+            }
+          : { cenario: CENARIO, vus: 20, duration: "60s" };
+
   const resumo = {
     alvo: ALVO,
+    cenario: CENARIO,
     baseUrl: BASE_URL,
     executadoEm: new Date().toISOString(),
-    configuracao:
-      ALVO === "local"
-        ? { vus: 20, duration: "60s" }
-        : {
-            adr: "ADR-0012",
-            vus: PROD_VUS,
-            rps: PROD_RPS,
-            duration: `${PROD_DURATION_S}s`,
-            tetoRequisicoes: ADR0012_MAX_REQS,
-          },
+    configuracao,
     resumo: {
       totalRequisicoes: totalReqs,
       rps: Number((rps || 0).toFixed(2)),
       taxaErro: Number((taxaFalhas || 0).toFixed(6)),
       p95LeituraMs: p95Leitura !== null ? Number(p95Leitura.toFixed(2)) : null,
       p95EscritaMs: p95Escrita !== null ? Number(p95Escrita.toFixed(2)) : null,
+      p95PortariaMs: p95Portaria !== null ? Number(p95Portaria.toFixed(2)) : null,
+      metaH04Ca5Ms: CENARIO !== "padrao" ? H04_CA5_META_P95_MS : null,
       p95GlobalMs: p95Global !== null ? Number(p95Global.toFixed(2)) : null,
       thresholdsAprovados,
     },
