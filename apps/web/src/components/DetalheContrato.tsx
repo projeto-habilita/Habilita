@@ -41,14 +41,17 @@ function ContratoCarregado({
           <dd>{contrato.vigente ? 'Vigente' : 'Não vigente'}</dd>
         </div>
       </dl>
-      <h4>Matriz de exigências</h4>
+      <h3>Matriz de exigências</h3>
       <p>Versão da matriz {contrato.versaoMatriz}</p>
       {contrato.exigencias.length === 0 ? (
         <p role="status">Nenhum documento exigido neste contrato.</p>
       ) : (
-        <ul aria-label="Documentos exigidos">
+        <ul aria-label="Documentos exigidos" className="ui-dados-lista">
           {contrato.exigencias.map((tipo) => (
-            <li key={tipo.id}>{tipo.nome}</li>
+            <li key={tipo.id}>
+              <strong>{tipo.nome}</strong>
+              <span>Validade: {tipo.validadeMeses} meses</span>
+            </li>
           ))}
         </ul>
       )}
@@ -113,10 +116,10 @@ function EditorMatriz({
     contrato.exigencias.some(({ id }) => !selecionados.includes(id))
 
   return (
-    <section aria-labelledby={titulo}>
-      <h5 id={titulo} tabIndex={-1}>
+    <section aria-labelledby={titulo} className="ui-card ui-form-card">
+      <h3 id={titulo} tabIndex={-1}>
         Editar exigências
-      </h5>
+      </h3>
       <LoadingState active={estado.kind === 'loading'} message="Carregando tipos de documento..." />
       {estado.kind === 'error' && (
         <ErrorState
@@ -151,7 +154,11 @@ function EditorMatriz({
                 )
               })}
             </div>
-            <button type="submit" disabled={!alterou || selecionados.length < 1}>
+            <button
+              type="submit"
+              className="ui-button--primary"
+              disabled={!alterou || selecionados.length < 1}
+            >
               Salvar matriz
             </button>
           </fieldset>
@@ -184,10 +191,10 @@ export function DetalheContrato({
   )
   const { estado, recarregar } = useConsultaContratos(carregar)
   return (
-    <section aria-labelledby={titulo}>
-      <h3 id={titulo} tabIndex={-1} data-j1-titulo>
+    <section aria-labelledby={titulo} className="ui-card ui-form-card">
+      <h2 id={titulo} tabIndex={-1} data-j1-titulo>
         Detalhe do contrato
-      </h3>
+      </h2>
       <button type="button" onClick={onVoltar}>
         Voltar aos contratos
       </button>

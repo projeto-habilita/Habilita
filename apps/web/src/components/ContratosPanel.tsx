@@ -80,17 +80,22 @@ export function ContratosPanel({ sessao }: { sessao: SessaoAutenticada }) {
   }
 
   return (
-    <section ref={painel} aria-labelledby="j1-title" className="contratos-panel">
+    <section ref={painel} aria-labelledby="j1-title" className="contratos-panel ui-jornada">
       <header className="contratos-panel__cabecalho">
         <div>
-          <p>Jornada J1</p>
-          <h2 id="j1-title" tabIndex={-1} data-j1-titulo={tela.kind === 'lista' ? '' : undefined}>
+          <p className="ui-kicker">Gestão de contratos</p>
+          <h1 id="j1-title" tabIndex={-1} data-j1-titulo={tela.kind === 'lista' ? '' : undefined}>
             Contratos
-          </h2>
+          </h1>
+          <p className="ui-lead">Consulte contratos e configure a matriz de exigências.</p>
         </div>
         {podeEditar && tela.kind === 'lista' && (
-          <button type="button" onClick={() => abrir({ kind: 'cadastro' })}>
-            Novo contrato
+          <button
+            type="button"
+            className="ui-button ui-button--primary"
+            onClick={() => abrir({ kind: 'cadastro' })}
+          >
+            <span aria-hidden="true">+</span> Novo contrato
           </button>
         )}
       </header>
@@ -135,48 +140,46 @@ export function ContratosPanel({ sessao }: { sessao: SessaoAutenticada }) {
           {lista.estado.kind === 'success' && (
             <>
               {lista.estado.dados.itens.length === 0 ? (
-                <p role="status">Nenhum contrato encontrado nesta página.</p>
+                <p role="status" className="ui-empty">
+                  Nenhum contrato encontrado nesta página.
+                </p>
               ) : (
-                <div
-                  className="contratos-panel__tabela"
-                  role="region"
-                  aria-label="Tabela de contratos"
-                  tabIndex={0}
-                >
-                  <table>
-                    <caption>Contratos cadastrados</caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">Identificador</th>
-                        <th scope="col">Terceirizada</th>
-                        <th scope="col">Início</th>
-                        <th scope="col">Fim</th>
-                        <th scope="col">Situação</th>
-                        <th scope="col">Ação</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {lista.estado.dados.itens.map((contrato) => (
-                        <tr key={contrato.id}>
-                          <th scope="row">{contrato.identificador}</th>
-                          <td>{nomeEmpresa(contrato.terceirizadaId)}</td>
-                          <td>{formatarDataContrato(contrato.dataInicio)}</td>
-                          <td>{formatarDataContrato(contrato.dataFim)}</td>
-                          <td>{contrato.vigente ? 'Vigente' : 'Não vigente'}</td>
-                          <td>
-                            <button
-                              type="button"
-                              aria-label={`Ver detalhes de ${contrato.identificador}`}
-                              onClick={() => abrir({ kind: 'detalhe', id: contrato.id })}
-                            >
-                              Ver detalhes
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <ul className="contratos-panel__grade" aria-label="Contratos cadastrados">
+                  {lista.estado.dados.itens.map((contrato) => (
+                    <li className="ui-card contratos-panel__cartao" key={contrato.id}>
+                      <span
+                        className={contrato.vigente ? 'ui-status ui-status--verde' : 'ui-status'}
+                      >
+                        <span aria-hidden="true">{contrato.vigente ? '✓' : '−'}</span>
+                        {contrato.vigente ? 'Vigente' : 'Não vigente'}
+                      </span>
+                      <div>
+                        <h2>{contrato.identificador}</h2>
+                        <p>{nomeEmpresa(contrato.terceirizadaId)}</p>
+                      </div>
+                      <dl>
+                        <div>
+                          <dt>Vigência</dt>
+                          <dd>
+                            {formatarDataContrato(contrato.dataInicio)} —{' '}
+                            {formatarDataContrato(contrato.dataFim)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Versão da matriz</dt>
+                          <dd>{contrato.versaoMatriz}</dd>
+                        </div>
+                      </dl>
+                      <button
+                        type="button"
+                        aria-label={`Ver detalhes e matriz de ${contrato.identificador}`}
+                        onClick={() => abrir({ kind: 'detalhe', id: contrato.id })}
+                      >
+                        Ver detalhes e matriz <span aria-hidden="true">→</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               )}
               <nav aria-label="Paginação de contratos" className="contratos-panel__paginacao">
                 <button type="button" disabled={pagina === 0} onClick={() => paginar(-1)}>

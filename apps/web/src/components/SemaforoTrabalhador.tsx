@@ -96,9 +96,9 @@ export function SemaforoTrabalhador({
 
   return (
     <section id={id} className="semaforo-trabalhador" aria-labelledby={`${id}-titulo`}>
-      <h3 id={`${id}-titulo`} tabIndex={-1}>
+      <h2 id={`${id}-titulo`} tabIndex={-1}>
         {estado.kind === 'success' ? `Semáforo: ${estado.dados.nome}` : 'Semáforo do trabalhador'}
-      </h3>
+      </h2>
       <LoadingState
         active={estado.kind === 'loading'}
         message="Carregando semáforo e documentos..."
@@ -142,7 +142,7 @@ export function SemaforoTrabalhador({
               )}
             </div>
           ))}
-          <h4>Documentos enviados</h4>
+          <h3>Documentos enviados</h3>
           {estado.dados.documentos.length === 0 ? (
             <p role="status">Nenhum documento enviado.</p>
           ) : (

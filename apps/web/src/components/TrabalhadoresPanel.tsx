@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { getIdToken } from 'firebase/auth'
 import { eTrabalhador, type Trabalhador } from '../lib/cadastroTrabalhador'
 import { consultarJ2, mensagemHttpJ2, mensagemJ2, podeEditarJ2 } from '../lib/j2'
@@ -47,12 +47,18 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
   const [cadastrando, setCadastrando] = useState(false)
   const [recemCadastrado, setRecemCadastrado] = useState<Trabalhador | null>(null)
   const detalheId = useId()
+  const cadastroDialog = useRef<HTMLDialogElement>(null)
   const cursor = cursores[indice] ?? null
   const itens = estado.kind === 'success' ? estado.pagina.itens : []
   const trabalhadores =
     indice === 0 && recemCadastrado && !itens.some((item) => item.id === recemCadastrado.id)
       ? [recemCadastrado, ...itens]
       : itens
+  const trabalhadorEmDetalhe = trabalhadores.find(({ id }) => id === trabalhadorSelecionado)
+
+  useEffect(() => {
+    if (trabalhadorEmDetalhe) document.getElementById(detalheId)?.focus()
+  }, [detalheId, trabalhadorEmDetalhe])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -108,32 +114,60 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
   }
 
   return (
-    <section className="trabalhadores-panel" aria-labelledby="j2-title">
+    <section className="trabalhadores-panel ui-jornada" aria-labelledby="j2-title">
       <div className="trabalhadores-panel__header">
         <div>
-          <p className="trabalhadores-panel__eyebrow">Jornada J2</p>
-          <h2 id="j2-title" tabIndex={-1}>
+          <p className="ui-kicker">Equipe terceirizada</p>
+          <h1 id="j2-title" tabIndex={-1}>
             Trabalhadores
-          </h2>
-          <p>Dados consultados diretamente na API do Habilita.</p>
+          </h1>
+          <p className="ui-lead">Consulte trabalhadores, vínculos e pendências documentais.</p>
         </div>
-        <button
-          type="button"
-          onClick={tentarNovamente}
-          disabled={estado.kind === 'loading' || ocupado || cadastrando}
-        >
-          Atualizar
-        </button>
+        <div className="ui-actions">
+          <button
+            type="button"
+            onClick={tentarNovamente}
+            disabled={estado.kind === 'loading' || ocupado || cadastrando}
+          >
+            Atualizar
+          </button>
+          {podeEditarJ2(sessao.papel) && (
+            <button
+              type="button"
+              className="ui-button--primary"
+              disabled={ocupado}
+              onClick={() => cadastroDialog.current?.showModal()}
+            >
+              <span aria-hidden="true">+</span> Adicionar trabalhador
+            </button>
+          )}
+        </div>
       </div>
 
       {podeEditarJ2(sessao.papel) && (
-        <CadastroTrabalhador
-          sessao={sessao}
-          papel={sessao.papel}
-          ocupado={ocupado}
-          onOcupado={setCadastrando}
-          onCadastro={aposCadastro}
-        />
+        <dialog
+          ref={cadastroDialog}
+          className="ui-dialog"
+          aria-label="Cadastrar trabalhador"
+          onCancel={(evento) => {
+            if (cadastrando) evento.preventDefault()
+          }}
+        >
+          <CadastroTrabalhador
+            sessao={sessao}
+            papel={sessao.papel}
+            ocupado={ocupado}
+            onOcupado={setCadastrando}
+            onCadastro={aposCadastro}
+          />
+          <button
+            type="button"
+            disabled={cadastrando}
+            onClick={() => cadastroDialog.current?.close()}
+          >
+            Fechar cadastro
+          </button>
+        </dialog>
       )}
       <LoadingState active={estado.kind === 'loading'} message="Carregando trabalhadores..." />
       {estado.kind === 'error' && (
@@ -150,7 +184,12 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
         </p>
       )}
       {estado.kind === 'success' && trabalhadores.length > 0 && (
-        <div className="trabalhadores-panel__table-scroll">
+        <div
+          className="trabalhadores-panel__table-scroll ui-card"
+          role="region"
+          aria-label="Tabela de trabalhadores"
+          tabIndex={0}
+        >
           <table>
             <caption>Trabalhadores cadastrados — página {indice + 1}</caption>
             <thead>
@@ -168,50 +207,49 @@ export function TrabalhadoresPanel({ sessao }: { sessao: SessaoAutenticada }) {
                 const acao = expandido ? 'Fechar detalhes' : 'Ver detalhes'
 
                 return (
-                  <Fragment key={trabalhador.id}>
-                    <tr>
-                      <td>{trabalhador.nome}</td>
-                      <td>{trabalhador.cpfMascarado}</td>
-                      <td>{trabalhador.terceirizadaId}</td>
-                      <td>
-                        <span className={trabalhador.ativo ? 'status-ativo' : 'status-inativo'}>
-                          {trabalhador.ativo ? 'Ativo' : 'Inativo'}
-                        </span>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          aria-label={`${acao} de ${trabalhador.nome}`}
-                          aria-expanded={expandido}
-                          aria-controls={expandido ? detalheId : undefined}
-                          disabled={ocupado || cadastrando}
-                          onClick={() =>
-                            setTrabalhadorSelecionado(expandido ? null : trabalhador.id)
-                          }
-                        >
-                          {acao}
-                        </button>
-                      </td>
-                    </tr>
-                    {expandido && (
-                      <tr>
-                        <td colSpan={5}>
-                          <DetalheTrabalhador
-                            id={detalheId}
-                            sessao={sessao}
-                            trabalhador={trabalhador}
-                            cadastrando={cadastrando}
-                            onOcupado={setOcupado}
-                          />
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
+                  <tr key={trabalhador.id}>
+                    <th scope="row">{trabalhador.nome}</th>
+                    <td>{trabalhador.cpfMascarado}</td>
+                    <td>{trabalhador.terceirizadaId}</td>
+                    <td>
+                      <span
+                        className={
+                          trabalhador.ativo
+                            ? 'ui-status ui-status--verde'
+                            : 'ui-status ui-status--vermelho'
+                        }
+                      >
+                        <span aria-hidden="true">{trabalhador.ativo ? '✓' : '×'}</span>
+                        {trabalhador.ativo ? 'Ativo' : 'Inativo'}
+                      </span>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        aria-label={`${acao} de ${trabalhador.nome}`}
+                        aria-expanded={expandido}
+                        aria-controls={expandido ? detalheId : undefined}
+                        disabled={ocupado || cadastrando}
+                        onClick={() => setTrabalhadorSelecionado(expandido ? null : trabalhador.id)}
+                      >
+                        {acao}
+                      </button>
+                    </td>
+                  </tr>
                 )
               })}
             </tbody>
           </table>
         </div>
+      )}
+      {trabalhadorEmDetalhe && (
+        <DetalheTrabalhador
+          id={detalheId}
+          sessao={sessao}
+          trabalhador={trabalhadorEmDetalhe}
+          cadastrando={cadastrando}
+          onOcupado={setOcupado}
+        />
       )}
       {estado.kind === 'success' && (
         <nav className="trabalhadores-panel__pagination" aria-label="Paginação de trabalhadores">

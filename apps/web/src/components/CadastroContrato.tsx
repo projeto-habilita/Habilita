@@ -46,10 +46,10 @@ export function CadastroContrato({
   }
 
   return (
-    <section aria-labelledby={titulo}>
-      <h3 id={titulo} tabIndex={-1} data-j1-titulo>
+    <section aria-labelledby={titulo} className="ui-card ui-form-card">
+      <h2 id={titulo} tabIndex={-1} data-j1-titulo>
         Novo contrato
-      </h3>
+      </h2>
       <button type="button" disabled={salvando} onClick={onVoltar}>
         Voltar aos contratos
       </button>
@@ -119,7 +119,9 @@ export function CadastroContrato({
                 error={erros.dataFim}
               />
             </div>
-            <button type="submit">Criar contrato</button>
+            <button type="submit" className="ui-button--primary">
+              Criar contrato
+            </button>
           </fieldset>
         </form>
       )}
