@@ -14,6 +14,7 @@ export function respostaInesperada() {
 }
 
 const MENSAGEM_CONEXAO = 'Não foi possível conectar ao serviço. Verifique a conexão.'
+const MENSAGEM_TIMEOUT = 'O serviço demorou demais para responder.'
 
 function mensagemHttp(status: number) {
   if (status === 401) return 'Sua sessão não foi aceita. Entre novamente.'
@@ -48,9 +49,19 @@ type Opcoes = RequestInit & {
   escrita?: boolean
 }
 
+function metodoDeEscrita(metodo = 'GET') {
+  return ['POST', 'PUT', 'PATCH', 'DELETE'].includes(metodo.toUpperCase())
+}
+
 export async function requisitarApi<T>(
   caminho: string,
-  { signal: origem, obterToken, mensagemStatus = mensagemHttp, escrita, ...opcoes }: Opcoes,
+  {
+    signal: origem,
+    obterToken,
+    mensagemStatus = mensagemHttp,
+    escrita: indicarEscrita,
+    ...opcoes
+  }: Opcoes,
   ler: (resposta: Response) => T | Promise<T>,
 ): Promise<T> {
   origem?.throwIfAborted()
@@ -59,10 +70,11 @@ export async function requisitarApi<T>(
   const cancelar = () => controller.abort(origem?.reason)
   origem?.addEventListener('abort', cancelar, { once: true })
 
+  const escrita = indicarEscrita ?? metodoDeEscrita(opcoes.method)
   let enviada = false
   const conferirResultado = ' Confira se a operação foi registrada antes de repetir.'
   const prazo = setTimeout(() => {
-    controller.abort(new ErroApi('O serviço demorou demais para responder.'))
+    controller.abort(new ErroApi(MENSAGEM_TIMEOUT))
   }, PRAZO_REQUISICAO_MS)
   let aoAbortar: () => void = () => undefined
   const cancelamento = new Promise<never>((_, rejeitar) => {
@@ -73,11 +85,14 @@ export async function requisitarApi<T>(
   async function executar() {
     const headers = new Headers(opcoes.headers)
     if (obterToken) {
-      const token = await obterToken().catch(() => {
+      let token: string
+      try {
+        token = await obterToken()
+      } catch {
         throw new ErroApi(
           'Não foi possível verificar sua sessão. Verifique a conexão ou entre novamente.',
         )
-      })
+      }
       // O Firebase pode terminar de obter o token depois que a tentativa já foi cancelada.
       signal.throwIfAborted()
       headers.set('Authorization', `Bearer ${token}`)
@@ -92,8 +107,10 @@ export async function requisitarApi<T>(
     )
     signal.throwIfAborted()
     if (!resposta.ok) {
-      const mensagem = mensagemStatus(resposta.status)
-      throw new ErroApi(mensagem + (escrita && resposta.status >= 500 ? conferirResultado : ''))
+      const timeoutHttp = resposta.status === 408
+      const mensagem = timeoutHttp ? MENSAGEM_TIMEOUT : mensagemStatus(resposta.status)
+      const resultadoIncerto = escrita && (timeoutHttp || resposta.status >= 500)
+      throw new ErroApi(mensagem + (resultadoIncerto ? conferirResultado : ''))
     }
     try {
       return await ler(resposta)

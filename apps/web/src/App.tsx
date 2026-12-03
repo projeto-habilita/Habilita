@@ -4,6 +4,7 @@ import { LoadingState } from './components/LoadingState'
 import { LoginPanel } from './components/LoginPanel'
 import { TrabalhadoresPanel } from './components/TrabalhadoresPanel'
 import { AprovacoesPanel } from './components/AprovacoesPanel'
+import { ContratosPanel } from './components/ContratosPanel'
 import { lerJsonApi, mensagemFalhaApi, requisitarApi } from './lib/api'
 import { permissoesDaInterface } from './lib/permissoes'
 
@@ -75,13 +76,23 @@ export default function App() {
       <LoginPanel>
         {(sessao) => {
           const permissoes = permissoesDaInterface(sessao.papel)
+          const temJornadas =
+            permissoes.contratos || permissoes.trabalhadores || permissoes.filaAprovacao
           return (
             <>
+              {temJornadas && (
+                <nav className="jornadas" aria-label="Jornadas do Habilita">
+                  {permissoes.contratos && <a href="#j1-title">Contratos</a>}
+                  {permissoes.trabalhadores && <a href="#j2-title">Trabalhadores</a>}
+                  {permissoes.filaAprovacao && <a href="#j3-title">Fila de aprovação</a>}
+                </nav>
+              )}
+              {permissoes.contratos && <ContratosPanel sessao={sessao} />}
               {permissoes.trabalhadores && <TrabalhadoresPanel sessao={sessao} />}
               {permissoes.filaAprovacao && <AprovacoesPanel sessao={sessao} />}
-              {!permissoes.trabalhadores && !permissoes.filaAprovacao && (
+              {!temJornadas && (
                 <p role="status">
-                  Seu perfil não tem acesso às jornadas de trabalhadores e aprovação.
+                  Seu perfil não tem acesso às jornadas de contratos, trabalhadores e aprovação.
                 </p>
               )}
             </>

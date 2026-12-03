@@ -53,7 +53,7 @@ export function consultarJ2<T>(
 ): Promise<T> {
   return requisitarApi(
     caminho,
-    { ...opcoes, obterToken, mensagemStatus, escrita: opcoes.method === 'POST', cache: 'no-store' },
+    { ...opcoes, obterToken, mensagemStatus, cache: 'no-store' },
     (resposta) => lerJsonApi(resposta, validar),
   )
 }

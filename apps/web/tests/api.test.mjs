@@ -24,8 +24,8 @@ test('FE-09 timeout no token encerra a espera e o token tardio não dispara a re
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const fetch = t.mock.method(globalThis, 'fetch', nuncaResponde)
   const token = Promise.withResolvers()
-  const consulta = requisitarApi(caminho, { obterToken: () => token.promise }, ler)
-  const falha = assert.rejects(consulta, /demorou demais/)
+  const consulta = requisitarApi(caminho, { method: 'PUT', obterToken: () => token.promise }, ler)
+  const falha = assert.rejects(consulta, { message: 'O serviço demorou demais para responder.' })
   t.mock.timers.tick(PRAZO_REQUISICAO_MS)
   await falha
   token.resolve('token-ficticio')
@@ -75,7 +75,7 @@ test('FE-09 timeout durante a leitura do corpo dá orientação segura em uma es
   )
   const resposta = new Response(corpo)
   const fetch = t.mock.method(globalThis, 'fetch', async () => resposta)
-  const operacao = requisitarApi(caminho, { method: 'POST', escrita: true }, ler)
+  const operacao = requisitarApi(caminho, { method: 'POST' }, ler)
   const falha = assert.rejects(operacao, /demorou demais.*registrada antes de repetir/)
   await leituraIniciada.promise
   assert.equal(resposta.bodyUsed, true)
@@ -92,7 +92,11 @@ test('FE-09 cancelar durante autenticação ou HTTP impede dados atrasados', asy
     const controller = new AbortController()
     const consulta = requisitarApi(
       caminho,
-      { signal: controller.signal, obterToken: fase === 'token' ? nuncaResponde : undefined },
+      {
+        method: 'DELETE',
+        signal: controller.signal,
+        obterToken: fase === 'token' ? nuncaResponde : undefined,
+      },
       ler,
     )
     controller.abort()
@@ -100,6 +104,27 @@ test('FE-09 cancelar durante autenticação ou HTTP impede dados atrasados', asy
   }
   assert.equal(fetch.mock.callCount(), 1)
   assert.equal(fetch.mock.calls[0].arguments[1].signal.aborted, true)
+})
+
+test('FE-09 classifica 408 como resultado incerto somente em escritas', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 408 }))
+
+  for (const method of ['POST', 'PUT', 'patch', 'DELETE']) {
+    await assert.rejects(
+      requisitarApi(caminho, { method }, ler),
+      /demorou demais.*registrada antes de repetir/,
+    )
+  }
+  for (const method of ['GET', 'HEAD']) {
+    await assert.rejects(requisitarApi(caminho, { method }, ler), {
+      message: 'O serviço demorou demais para responder.',
+    })
+  }
+  fetch.mock.mockImplementation(async () => new Response(null, { status: 403 }))
+  await assert.rejects(requisitarApi(caminho, { method: 'PATCH' }, ler), {
+    message: 'Seu perfil não tem permissão para realizar esta ação.',
+  })
+  assert.equal(fetch.mock.callCount(), 7)
 })
 
 test('FE-09 diferencia conexão, problema de sessão, JSON inválido e falhas HTTP', async (t) => {
