@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import hashlib
+import hmac
 import io
 import logging
 import re
@@ -33,14 +35,22 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from habilita.cadastros.repositorio import CadastrosRepositorio
+from habilita.cadastros.repositorio import (
+    _BANCO_AUDITORIA,
+    _BANCO_CONTRATOS,
+    CadastrosRepositorio,
+)
 from habilita.comum.firestore import obter_firestore_client
+from habilita.config import get_settings
+from habilita.conformidade.contagens import invalidar_contagem_contrato
 from habilita.main import app
 from habilita.portaria import rotas as portaria_rotas
 from habilita.portaria.rotas import (
     _BANCO_ACESSOS,
+    _BANCO_CONSULTAS,
     resetar_rate_limit_portaria_para_testes,
 )
+from habilita.trabalhadores.repositorio import _BANCO_DOCUMENTOS, _BANCO_TRABALHADORES
 
 from .conftest import (
     CPF_TRB_BETA_1,
@@ -67,6 +77,81 @@ def _gerar_cpf_valido(semente: int) -> str:
     d2 = sum(int(b10[i]) * (11 - i) for i in range(10)) % 11
     d2 = 0 if d2 < 2 else 11 - d2
     return f"{base}{d1}{d2}"
+
+
+def _limpar_registros_teste_portaria(
+    *,
+    tenant_id: str,
+    cpf: str | None = None,
+    trb_id: str | None = None,
+    ctr_id: str | None = None,
+    doc_id: str | None = None,
+    consulta_id: str | None = None,
+    acesso_ids: list[str] | None = None,
+) -> None:
+    """Limpa registros criados em Firestore Emulator e memória para evitar acoplamento local."""
+    cpf_hash: str | None = None
+    if cpf:
+        chave_hmac = get_settings().cpf_hmac_key.encode("utf-8")
+        cpf_hash = hmac.new(chave_hmac, cpf.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    db = obter_firestore_client()
+    if db is not None:
+        t_ref = db.collection("tenants").document(tenant_id)
+        for acesso_id in acesso_ids or []:
+            t_ref.collection("acessos").document(acesso_id).delete()
+        if consulta_id:
+            for snap in t_ref.collection("acessos").stream():
+                if (snap.to_dict() or {}).get("consultaId") == consulta_id:
+                    snap.reference.delete()
+            t_ref.collection("consultasLiberacao").document(consulta_id).delete()
+            for snap in t_ref.collection("auditoria").stream():
+                if (snap.to_dict() or {}).get("consultaId") == consulta_id:
+                    snap.reference.delete()
+        if trb_id and doc_id:
+            (
+                t_ref.collection("trabalhadores")
+                .document(trb_id)
+                .collection("documentos")
+                .document(doc_id)
+                .delete()
+            )
+        if doc_id:
+            t_ref.collection("documentos").document(doc_id).delete()
+        if ctr_id and trb_id:
+            (
+                t_ref.collection("contratos")
+                .document(ctr_id)
+                .collection("alocacoes")
+                .document(trb_id)
+                .delete()
+            )
+        if ctr_id:
+            t_ref.collection("contratos").document(ctr_id).delete()
+        if trb_id:
+            t_ref.collection("trabalhadores").document(trb_id).delete()
+        if cpf_hash:
+            t_ref.collection("indiceCpf").document(cpf_hash).delete()
+
+    for acesso_id in acesso_ids or []:
+        _BANCO_ACESSOS.get(tenant_id, {}).pop(acesso_id, None)
+    if consulta_id:
+        acessos_tenant = _BANCO_ACESSOS.get(tenant_id, {})
+        for aid in [k for k, v in acessos_tenant.items() if v.get("consultaId") == consulta_id]:
+            acessos_tenant.pop(aid, None)
+        _BANCO_CONSULTAS.get(tenant_id, {}).pop(consulta_id, None)
+        auditoria_tenant = _BANCO_AUDITORIA.get(tenant_id)
+        if auditoria_tenant is not None:
+            auditoria_tenant[:] = [
+                e for e in auditoria_tenant if e.get("consultaId") != consulta_id
+            ]
+    if doc_id:
+        _BANCO_DOCUMENTOS.get(tenant_id, {}).pop(doc_id, None)
+    if ctr_id:
+        _BANCO_CONTRATOS.get(tenant_id, {}).pop(ctr_id, None)
+        invalidar_contagem_contrato(tenant_id, ctr_id, db)
+    if trb_id:
+        _BANCO_TRABALHADORES.get(tenant_id, {}).pop(trb_id, None)
 
 
 def test_h04_ca1_h18_ca1_porteiro_consulta_liberado_e_registra_entrada(
@@ -165,80 +250,105 @@ def test_h04_ca1_porteiro_consulta_trabalhador_amarelo_a_vencer_retorna_liberado
     hoje = datetime.datetime.now(UTC).date()
     valido_em_20_dias = (hoje + datetime.timedelta(days=20)).isoformat()
     cpf = _gerar_cpf_valido(101)
+    trb_id: str | None = None
+    ctr_id: str | None = None
+    doc_id: str | None = None
+    consulta_id: str | None = None
+    acesso_ids: list[str] = []
 
-    resp_trb = client.post(
-        "/trabalhadores",
-        json={"nome": "Trabalhador Amarelo J5", "cpf": cpf, "terceirizadaId": TER_ALFA_1},
-        headers=headers_admin_alfa,
-    )
-    assert resp_trb.status_code == 201
-    trb_id = resp_trb.json()["id"]
+    try:
+        resp_trb = client.post(
+            "/trabalhadores",
+            json={"nome": "Trabalhador Amarelo J5", "cpf": cpf, "terceirizadaId": TER_ALFA_1},
+            headers=headers_admin_alfa,
+        )
+        assert resp_trb.status_code == 201
+        trb_id = resp_trb.json()["id"]
 
-    resp_ctr = client.post(
-        "/contratos",
-        json={
-            "identificador": "CTR-J5-AMARELO",
-            "terceirizadaId": TER_ALFA_1,
-            "dataInicio": (hoje - datetime.timedelta(days=10)).isoformat(),
-            "dataFim": (hoje + datetime.timedelta(days=180)).isoformat(),
-        },
-        headers=headers_admin_alfa,
-    )
-    assert resp_ctr.status_code == 201
-    ctr_id = resp_ctr.json()["id"]
+        resp_ctr = client.post(
+            "/contratos",
+            json={
+                "identificador": "CTR-J5-AMARELO",
+                "terceirizadaId": TER_ALFA_1,
+                "dataInicio": (hoje - datetime.timedelta(days=10)).isoformat(),
+                "dataFim": (hoje + datetime.timedelta(days=180)).isoformat(),
+            },
+            headers=headers_admin_alfa,
+        )
+        assert resp_ctr.status_code == 201
+        ctr_id = resp_ctr.json()["id"]
 
-    resp_exig = client.put(
-        f"/contratos/{ctr_id}/exigencias",
-        json={"tipoDocumentoIds": ["tip_aso"]},
-        headers=headers_admin_alfa,
-    )
-    assert resp_exig.status_code == 200
+        resp_exig = client.put(
+            f"/contratos/{ctr_id}/exigencias",
+            json={"tipoDocumentoIds": ["tip_aso"]},
+            headers=headers_admin_alfa,
+        )
+        assert resp_exig.status_code == 200
 
-    resp_up = client.post(
-        f"/trabalhadores/{trb_id}/documentos",
-        files={"arquivo": ("aso_amarelo.pdf", io.BytesIO(PDF_FICTICIO), "application/pdf")},
-        data={"tipoDocumentoId": "tip_aso", "validoAte": valido_em_20_dias},
-        headers=headers_terceirizada_1_alfa,
-    )
-    assert resp_up.status_code == 201
-    doc_id = resp_up.json()["id"]
+        resp_up = client.post(
+            f"/trabalhadores/{trb_id}/documentos",
+            files={"arquivo": ("aso_amarelo.pdf", io.BytesIO(PDF_FICTICIO), "application/pdf")},
+            data={"tipoDocumentoId": "tip_aso", "validoAte": valido_em_20_dias},
+            headers=headers_terceirizada_1_alfa,
+        )
+        assert resp_up.status_code == 201
+        doc_id = resp_up.json()["id"]
 
-    resp_aprov = client.post(f"/documentos/{doc_id}/aprovacao", headers=headers_analista_alfa)
-    assert resp_aprov.status_code == 200
+        resp_aprov = client.post(f"/documentos/{doc_id}/aprovacao", headers=headers_analista_alfa)
+        assert resp_aprov.status_code == 200
 
-    resp_aloc = client.post(
-        f"/contratos/{ctr_id}/alocacoes",
-        json={"trabalhadorId": trb_id},
-        headers=headers_admin_alfa,
-    )
-    assert resp_aloc.status_code == 201
-    assert resp_aloc.json()["semaforo"] == "AMARELO"
+        resp_aloc = client.post(
+            f"/contratos/{ctr_id}/alocacoes",
+            json={"trabalhadorId": trb_id},
+            headers=headers_admin_alfa,
+        )
+        assert resp_aloc.status_code == 201
+        assert resp_aloc.json()["semaforo"] == "AMARELO"
 
-    resp_cons = client.post(
-        "/liberacoes/consultas",
-        json={"cpf": cpf},
-        headers=headers_porteiro_alfa,
-    )
-    assert resp_cons.status_code == 200
-    dados: dict[str, Any] = resp_cons.json()
-    assert set(dados.keys()) == {"consultaId", "resultado", "trabalhador", "orientacao", "expiraEm"}
-    assert dados["resultado"] == "LIBERADO"
-    assert dados["orientacao"] == "Acesso liberado. Registre a entrada."
-    assert set(dados["trabalhador"].keys()) == {"id", "nome", "cpfMascarado"}
-    assert dados["trabalhador"]["id"] == trb_id
-    assert dados["trabalhador"]["nome"] == "Trabalhador Amarelo J5"
-    for campo_proibido in ("semaforo", "contratos", "foto", "documentos", "pendencias"):
-        assert campo_proibido not in dados
-        assert campo_proibido not in dados["trabalhador"]
+        resp_cons = client.post(
+            "/liberacoes/consultas",
+            json={"cpf": cpf},
+            headers=headers_porteiro_alfa,
+        )
+        assert resp_cons.status_code == 200
+        dados: dict[str, Any] = resp_cons.json()
+        consulta_id = dados["consultaId"]
+        assert set(dados.keys()) == {
+            "consultaId",
+            "resultado",
+            "trabalhador",
+            "orientacao",
+            "expiraEm",
+        }
+        assert dados["resultado"] == "LIBERADO"
+        assert dados["orientacao"] == "Acesso liberado. Registre a entrada."
+        assert set(dados["trabalhador"].keys()) == {"id", "nome", "cpfMascarado"}
+        assert dados["trabalhador"]["id"] == trb_id
+        assert dados["trabalhador"]["nome"] == "Trabalhador Amarelo J5"
+        for campo_proibido in ("semaforo", "contratos", "foto", "documentos", "pendencias"):
+            assert campo_proibido not in dados
+            assert campo_proibido not in dados["trabalhador"]
 
-    # Trabalhador amarelo liberado também pode registrar ENTRADA (201)
-    resp_acesso = client.post(
-        "/acessos",
-        json={"consultaId": dados["consultaId"], "decisao": "ENTRADA"},
-        headers=headers_porteiro_alfa,
-    )
-    assert resp_acesso.status_code == 201
-    assert resp_acesso.json()["decisao"] == "ENTRADA"
+        # Trabalhador amarelo liberado também pode registrar ENTRADA (201)
+        resp_acesso = client.post(
+            "/acessos",
+            json={"consultaId": consulta_id, "decisao": "ENTRADA"},
+            headers=headers_porteiro_alfa,
+        )
+        assert resp_acesso.status_code == 201
+        acesso_dados = resp_acesso.json()
+        acesso_ids.append(acesso_dados["id"])
+        assert acesso_dados["decisao"] == "ENTRADA"
+    finally:
+        _limpar_registros_teste_portaria(
+            tenant_id=TNT_ALFA,
+            cpf=cpf,
+            trb_id=trb_id,
+            ctr_id=ctr_id,
+            doc_id=doc_id,
+            consulta_id=consulta_id,
+            acesso_ids=acesso_ids,
+        )
 
 
 def test_h04_ca2_qa15_porteiro_consulta_bloqueado_sem_vazar_documentos_e_registra_barrado(
@@ -571,110 +681,132 @@ def test_h18_ca4_concorrencia_reuso_consulta_permite_apenas_um_registro(
     hoje = datetime.datetime.now(UTC).date()
     valido_ate = (hoje + datetime.timedelta(days=120)).isoformat()
     cpf = _gerar_cpf_valido(184)
+    trb_id: str | None = None
+    ctr_id: str | None = None
+    doc_id: str | None = None
+    consulta_id: str | None = None
+    acesso_ids: list[str] = []
 
-    resp_trb = client.post(
-        "/trabalhadores",
-        json={"nome": "Trabalhador Concorrencia H18", "cpf": cpf, "terceirizadaId": TER_ALFA_1},
-        headers=headers_admin_alfa,
-    )
-    assert resp_trb.status_code == 201
-    trb_id = resp_trb.json()["id"]
-
-    resp_ctr = client.post(
-        "/contratos",
-        json={
-            "identificador": "CTR-J5-CONCORRENCIA",
-            "terceirizadaId": TER_ALFA_1,
-            "dataInicio": (hoje - datetime.timedelta(days=5)).isoformat(),
-            "dataFim": (hoje + datetime.timedelta(days=180)).isoformat(),
-        },
-        headers=headers_admin_alfa,
-    )
-    assert resp_ctr.status_code == 201
-    ctr_id = resp_ctr.json()["id"]
-
-    assert (
-        client.put(
-            f"/contratos/{ctr_id}/exigencias",
-            json={"tipoDocumentoIds": ["tip_aso"]},
+    try:
+        resp_trb = client.post(
+            "/trabalhadores",
+            json={"nome": "Trabalhador Concorrencia H18", "cpf": cpf, "terceirizadaId": TER_ALFA_1},
             headers=headers_admin_alfa,
-        ).status_code
-        == 200
-    )
+        )
+        assert resp_trb.status_code == 201
+        trb_id = resp_trb.json()["id"]
 
-    resp_up = client.post(
-        f"/trabalhadores/{trb_id}/documentos",
-        files={"arquivo": ("aso_conc.pdf", io.BytesIO(PDF_FICTICIO), "application/pdf")},
-        data={"tipoDocumentoId": "tip_aso", "validoAte": valido_ate},
-        headers=headers_terceirizada_1_alfa,
-    )
-    assert resp_up.status_code == 201
-    doc_id = resp_up.json()["id"]
-    resp_aprov = client.post(f"/documentos/{doc_id}/aprovacao", headers=headers_analista_alfa)
-    assert resp_aprov.status_code == 200
-    assert (
-        client.post(
-            f"/contratos/{ctr_id}/alocacoes",
-            json={"trabalhadorId": trb_id},
+        resp_ctr = client.post(
+            "/contratos",
+            json={
+                "identificador": "CTR-J5-CONCORRENCIA",
+                "terceirizadaId": TER_ALFA_1,
+                "dataInicio": (hoje - datetime.timedelta(days=5)).isoformat(),
+                "dataFim": (hoje + datetime.timedelta(days=180)).isoformat(),
+            },
             headers=headers_admin_alfa,
-        ).status_code
-        == 201
-    )
+        )
+        assert resp_ctr.status_code == 201
+        ctr_id = resp_ctr.json()["id"]
 
-    resp_cons = client.post(
-        "/liberacoes/consultas",
-        json={"cpf": cpf},
-        headers=headers_porteiro_alfa,
-    )
-    assert resp_cons.status_code == 200
-    assert resp_cons.json()["resultado"] == "LIBERADO"
-    consulta_id = resp_cons.json()["consultaId"]
+        assert (
+            client.put(
+                f"/contratos/{ctr_id}/exigencias",
+                json={"tipoDocumentoIds": ["tip_aso"]},
+                headers=headers_admin_alfa,
+            ).status_code
+            == 200
+        )
 
-    total_concorrentes = 10
+        resp_up = client.post(
+            f"/trabalhadores/{trb_id}/documentos",
+            files={"arquivo": ("aso_conc.pdf", io.BytesIO(PDF_FICTICIO), "application/pdf")},
+            data={"tipoDocumentoId": "tip_aso", "validoAte": valido_ate},
+            headers=headers_terceirizada_1_alfa,
+        )
+        assert resp_up.status_code == 201
+        doc_id = resp_up.json()["id"]
+        resp_aprov = client.post(f"/documentos/{doc_id}/aprovacao", headers=headers_analista_alfa)
+        assert resp_aprov.status_code == 200
+        assert (
+            client.post(
+                f"/contratos/{ctr_id}/alocacoes",
+                json={"trabalhadorId": trb_id},
+                headers=headers_admin_alfa,
+            ).status_code
+            == 201
+        )
 
-    async def _disparar_concorrentes() -> list[httpx.Response]:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
-            tarefas = [
-                ac.post(
-                    "/acessos",
-                    json={"consultaId": consulta_id, "decisao": "ENTRADA"},
-                    headers=headers_porteiro_alfa,
-                )
-                for _ in range(total_concorrentes)
+        resp_cons = client.post(
+            "/liberacoes/consultas",
+            json={"cpf": cpf},
+            headers=headers_porteiro_alfa,
+        )
+        assert resp_cons.status_code == 200
+        assert resp_cons.json()["resultado"] == "LIBERADO"
+        consulta_id = resp_cons.json()["consultaId"]
+
+        total_concorrentes = 10
+
+        async def _disparar_concorrentes() -> list[httpx.Response]:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+                tarefas = [
+                    ac.post(
+                        "/acessos",
+                        json={"consultaId": consulta_id, "decisao": "ENTRADA"},
+                        headers=headers_porteiro_alfa,
+                    )
+                    for _ in range(total_concorrentes)
+                ]
+                return list(await asyncio.gather(*tarefas))
+
+        respostas = asyncio.run(_disparar_concorrentes())
+        for r in respostas:
+            if r.status_code == 201:
+                acesso_id = r.json().get("id")
+                if isinstance(acesso_id, str):
+                    acesso_ids.append(acesso_id)
+
+        codigos = [r.status_code for r in respostas]
+
+        assert codigos.count(201) == 1, f"Esperado exatamente 1 HTTP 201, obtido: {codigos}"
+        assert codigos.count(409) == total_concorrentes - 1, (
+            f"Esperado {total_concorrentes - 1} HTTP 409, obtido: {codigos}"
+        )
+        for r in respostas:
+            if r.status_code == 409:
+                assert "application/problem+json" in r.headers.get("content-type", "")
+
+        db = obter_firestore_client()
+        if db is not None:
+            t_ref = db.collection("tenants").document(TNT_ALFA)
+            registros_acesso = [
+                dados
+                for snap in t_ref.collection("acessos").stream()
+                if (dados := snap.to_dict() or {}).get("consultaId") == consulta_id
             ]
-            return list(await asyncio.gather(*tarefas))
-
-    respostas = asyncio.run(_disparar_concorrentes())
-    codigos = [r.status_code for r in respostas]
-
-    assert codigos.count(201) == 1, f"Esperado exatamente 1 HTTP 201, obtido: {codigos}"
-    assert codigos.count(409) == total_concorrentes - 1, (
-        f"Esperado {total_concorrentes - 1} HTTP 409, obtido: {codigos}"
-    )
-    for r in respostas:
-        if r.status_code == 409:
-            assert "application/problem+json" in r.headers.get("content-type", "")
-
-    db = obter_firestore_client()
-    if db is not None:
-        t_ref = db.collection("tenants").document(TNT_ALFA)
-        registros_acesso = [
-            dados
-            for snap in t_ref.collection("acessos").stream()
-            if (dados := snap.to_dict() or {}).get("consultaId") == consulta_id
-        ]
-        assert len(registros_acesso) == 1
-        snap_consulta = t_ref.collection("consultasLiberacao").document(consulta_id).get()
-        assert snap_consulta.exists
-        assert (snap_consulta.to_dict() or {}).get("acessoRegistrado") is True
-    else:
-        registros_acesso = [
-            a
-            for a in _BANCO_ACESSOS.get(TNT_ALFA, {}).values()
-            if a.get("consultaId") == consulta_id
-        ]
-        assert len(registros_acesso) == 1
+            assert len(registros_acesso) == 1
+            snap_consulta = t_ref.collection("consultasLiberacao").document(consulta_id).get()
+            assert snap_consulta.exists
+            assert (snap_consulta.to_dict() or {}).get("acessoRegistrado") is True
+        else:
+            registros_acesso = [
+                a
+                for a in _BANCO_ACESSOS.get(TNT_ALFA, {}).values()
+                if a.get("consultaId") == consulta_id
+            ]
+            assert len(registros_acesso) == 1
+    finally:
+        _limpar_registros_teste_portaria(
+            tenant_id=TNT_ALFA,
+            cpf=cpf,
+            trb_id=trb_id,
+            ctr_id=ctr_id,
+            doc_id=doc_id,
+            consulta_id=consulta_id,
+            acesso_ids=acesso_ids,
+        )
 
 
 def test_h04_ca6_toda_consulta_gera_registro_de_auditoria_com_resultado(
