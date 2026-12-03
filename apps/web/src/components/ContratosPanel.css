@@ -1,11 +1,3 @@
-.contratos-panel {
-  margin: 1.5rem 0;
-  padding: clamp(0.75rem, 3vw, 1.5rem);
-  background: white;
-  border: 1px solid #d6e4fa;
-  border-radius: 12px;
-}
-
 .contratos-panel__cabecalho,
 .contratos-panel__paginacao {
   display: flex;
@@ -13,69 +5,57 @@
   flex-wrap: wrap;
   gap: 0.75rem;
 }
-
 .contratos-panel__cabecalho {
   justify-content: space-between;
-  margin-bottom: 1rem;
 }
-
-.contratos-panel__cabecalho h2,
-.contratos-panel__cabecalho p {
+.contratos-panel__grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+  padding: 0;
+  list-style: none;
+}
+.contratos-panel__cartao {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: clamp(0.9rem, 2.1vw, 1.45rem);
+}
+.contratos-panel__cartao h2 {
+  margin: 0 0 0.35rem;
+  overflow-wrap: anywhere;
+}
+.contratos-panel__cartao p {
   margin: 0;
+  color: var(--ui-muted);
+  overflow-wrap: anywhere;
 }
-
-.contratos-panel__cabecalho p {
-  color: #405979;
-  font-size: 0.875rem;
+.contratos-panel__cartao dl {
+  display: grid;
+  gap: 0.3rem;
+  margin: auto 0 0.1rem;
+  font-size: 0.8rem;
 }
-
-.contratos-panel__tabela {
-  overflow-x: auto;
+.contratos-panel__cartao dl div {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.65rem;
 }
-
-.contratos-panel table {
-  width: 100%;
-  min-width: 38rem;
-  border-collapse: collapse;
-  text-align: left;
+.contratos-panel__cartao dt {
+  color: var(--ui-muted);
 }
-
-.contratos-panel caption {
-  padding: 0.5rem;
-  text-align: left;
-  font-weight: 600;
+.contratos-panel__cartao dd {
+  margin: 0;
+  font-weight: 650;
 }
-
-.contratos-panel th,
-.contratos-panel td {
-  padding: 0.65rem 0.5rem;
-  border-bottom: 1px solid #d6e4fa;
+.contratos-panel__paginacao {
+  margin-top: 1rem;
+  justify-content: flex-end;
 }
-
-.contratos-panel thead {
-  background: #f5f8fc;
-}
-
-.contratos-panel__paginacao,
 .contratos-panel form {
   margin-top: 1rem;
 }
-
-.contratos-panel button {
-  padding: 0.5rem 0.8rem;
-  border: 1px solid #2463eb;
-  border-radius: 8px;
-  background: white;
-  color: #194bb7;
-  font: inherit;
-  cursor: pointer;
-}
-
-.contratos-panel button:disabled {
-  cursor: default;
-  opacity: 0.55;
-}
-
 .contratos-panel__periodo,
 .contratos-panel__dados,
 .contratos-panel__tipos {
@@ -83,28 +63,29 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
   gap: 0.75rem;
 }
-
+.contratos-panel__dados {
+  padding: 1rem;
+  background: var(--ui-page);
+  border-radius: 8px;
+}
 .contratos-panel__dados dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
-
 .contratos-panel__dados dt {
-  font-weight: 600;
+  font-weight: 650;
 }
-
 .contratos-panel__tipos {
-  margin-bottom: 1rem;
+  margin-bottom: 0.85rem;
 }
-
 .contratos-panel__tipos label {
   display: flex;
   align-items: baseline;
-  gap: 0.5rem;
+  gap: 0.55rem;
+  padding: 0.45rem;
 }
-
 .contratos-panel fieldset {
   min-width: 0;
-  border: 1px solid #d6e4fa;
+  border: 1px solid var(--ui-border);
   border-radius: 8px;
 }

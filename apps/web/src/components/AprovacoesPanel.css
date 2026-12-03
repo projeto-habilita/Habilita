@@ -1,107 +1,129 @@
-.aprovacoes-panel {
-  margin-block: 1.5rem;
-  padding: 1.5rem;
-  border: 1px solid #dbe4ee;
-  border-radius: 12px;
-  background: #fff;
-}
-
 .aprovacoes-panel__header,
 .aprovacoes-panel__pagination {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
   align-items: center;
-  gap: 1rem;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
 }
-
-.aprovacoes-panel__header h2 {
+.aprovacoes-panel__grade {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 1.1rem;
+  margin-top: 1rem;
+}
+.aprovacoes-panel__fila h2 {
+  padding: 1rem 1.15rem 0;
   margin: 0;
 }
-.aprovacoes-panel__eyebrow {
-  color: #174d83;
-  font-size: 0.8rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+.aprovacoes-panel__fila ul {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
 }
-.aprovacoes-panel button {
-  padding: 0.55rem 0.75rem;
-  border: 1px solid #174d83;
-  border-radius: 8px;
-  background: white;
-  color: #174d83;
-  font: inherit;
-  cursor: pointer;
+.aprovacoes-panel__fila li {
+  border-top: 1px solid var(--ui-border);
 }
-.aprovacoes-panel button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.aprovacoes-panel__scroll {
-  overflow-x: auto;
-  margin-block: 1rem;
-}
-.aprovacoes-panel table {
+.aprovacoes-panel__fila button.aprovacoes-panel__item {
+  display: grid;
   width: 100%;
-  border-collapse: collapse;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  justify-items: start;
+  gap: 0.75rem;
+  min-height: 4.5rem;
+  padding: 0.75rem 1rem;
+  border: 0;
+  border-radius: 0;
+  color: var(--ui-ink);
   text-align: left;
 }
-.aprovacoes-panel th,
-.aprovacoes-panel td {
-  padding: 0.7rem;
-  border-bottom: 1px solid #dbe4ee;
+.aprovacoes-panel__item[aria-expanded='true'] {
+  background: var(--ui-selected);
 }
-.aprovacoes-panel th {
-  background: #f1f5f9;
+.aprovacoes-panel__item strong,
+.aprovacoes-panel__item span span {
+  display: block;
+  overflow-wrap: anywhere;
 }
-.aprovacoes-panel caption {
-  text-align: left;
-  padding-bottom: 0.6rem;
+.aprovacoes-panel__item span span {
+  margin-top: 0.2rem;
+  color: var(--ui-muted);
+  font-size: 0.76rem;
+  font-weight: 450;
 }
-.aprovacoes-panel__empty {
-  padding: 1rem;
-  background: #f1f5f9;
+.aprovacoes-panel__documento {
+  display: inline-grid;
+  place-items: center;
+  width: 2.35rem;
+  height: 2.35rem;
   border-radius: 8px;
+  background: var(--ui-selected);
+  color: var(--ui-primary-ink);
 }
-.aprovacoes-panel__success {
-  color: #126039;
-  font-weight: 700;
-}
-.aprovacoes-panel__error {
-  color: #991b1b;
+.aprovacoes-panel__documento svg {
+  width: 1.2rem;
+  height: 1.2rem;
 }
 .aprovacoes-panel__review {
-  margin-top: 1rem;
-  padding: 1rem;
-  background: #f7f9fc;
-  border: 1px solid #dbe4ee;
+  min-height: 15rem;
+  padding: clamp(1rem, 2.3vw, 1.5rem);
+}
+.aprovacoes-panel__review h2 {
+  margin: 0;
+}
+.aprovacoes-panel__placeholder {
+  display: grid;
+  gap: 0.65rem;
+  justify-items: center;
+  padding: clamp(1rem, 5vw, 3rem) 0;
+  text-align: center;
+}
+.aprovacoes-panel__placeholder p {
+  margin: 0;
+  color: var(--ui-muted);
+}
+.aprovacoes-panel__placeholder .aprovacoes-panel__documento {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 50%;
+}
+.aprovacoes-panel__empty {
+  margin: 0.65rem 1.15rem 1.15rem;
+  padding: 0.75rem;
   border-radius: 8px;
+  background: var(--ui-page);
+  color: var(--ui-muted);
+}
+.aprovacoes-panel__success {
+  color: #125c44;
+  font-weight: 650;
+}
+.aprovacoes-panel__error {
+  color: #982f34;
 }
 .aprovacoes-panel__actions {
-  display: grid;
-  grid-template-columns: minmax(12rem, 1fr) minmax(12rem, 2fr);
-  align-items: start;
-  gap: 1rem;
-  margin-top: 1rem;
-}
-.aprovacoes-panel__actions form {
   display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  margin-top: 1.15rem;
 }
-.aprovacoes-panel__actions textarea {
-  font: inherit;
-  padding: 0.75rem;
-  border: 1px solid #9fb1c4;
+.aprovacoes-panel dialog form {
+  display: grid;
+  gap: 0.6rem;
+}
+.aprovacoes-panel dialog textarea {
+  width: 100%;
+  padding: 0.7rem;
+  border: 1px solid #8299b5;
   border-radius: 8px;
+  resize: vertical;
 }
 .aprovacoes-panel__pagination {
   justify-content: flex-end;
   margin-top: 1rem;
 }
-@media (max-width: 640px) {
-  .aprovacoes-panel__actions {
-    grid-template-columns: 1fr;
+@media (max-width: 810px) {
+  .aprovacoes-panel__grade {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

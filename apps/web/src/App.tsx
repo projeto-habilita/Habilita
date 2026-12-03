@@ -2,11 +2,8 @@ import { useEffect, useState } from 'react'
 import { ErrorState } from './components/ErrorState'
 import { LoadingState } from './components/LoadingState'
 import { LoginPanel } from './components/LoginPanel'
-import { TrabalhadoresPanel } from './components/TrabalhadoresPanel'
-import { AprovacoesPanel } from './components/AprovacoesPanel'
-import { ContratosPanel } from './components/ContratosPanel'
+import { AreaAutenticada } from './components/AreaAutenticada'
 import { lerJsonApi, mensagemFalhaApi, requisitarApi } from './lib/api'
-import { permissoesDaInterface } from './lib/permissoes'
 
 type HealthState =
   { kind: 'loading' } | { kind: 'success'; status: string } | { kind: 'error'; message: string }
@@ -47,10 +44,14 @@ function HealthBlock() {
   }
 
   return (
-    <section aria-labelledby="api-title">
-      <h2 id="api-title" tabIndex={-1}>
+    <section aria-labelledby="api-title" className="app-health">
+      <p
+        id="api-title"
+        tabIndex={-1}
+        className={state.kind === 'error' ? undefined : 'ui-visually-hidden'}
+      >
         Estado da API
-      </h2>
+      </p>
       <LoadingState
         active={state.kind === 'loading'}
         message="Verificando conexão com a API..."
@@ -69,36 +70,5 @@ function HealthBlock() {
 }
 
 export default function App() {
-  return (
-    <main>
-      <h1>Habilita</h1>
-      <HealthBlock />
-      <LoginPanel>
-        {(sessao) => {
-          const permissoes = permissoesDaInterface(sessao.papel)
-          const temJornadas =
-            permissoes.contratos || permissoes.trabalhadores || permissoes.filaAprovacao
-          return (
-            <>
-              {temJornadas && (
-                <nav className="jornadas" aria-label="Jornadas do Habilita">
-                  {permissoes.contratos && <a href="#j1-title">Contratos</a>}
-                  {permissoes.trabalhadores && <a href="#j2-title">Trabalhadores</a>}
-                  {permissoes.filaAprovacao && <a href="#j3-title">Fila de aprovação</a>}
-                </nav>
-              )}
-              {permissoes.contratos && <ContratosPanel sessao={sessao} />}
-              {permissoes.trabalhadores && <TrabalhadoresPanel sessao={sessao} />}
-              {permissoes.filaAprovacao && <AprovacoesPanel sessao={sessao} />}
-              {!temJornadas && (
-                <p role="status">
-                  Seu perfil não tem acesso às jornadas de contratos, trabalhadores e aprovação.
-                </p>
-              )}
-            </>
-          )
-        }}
-      </LoginPanel>
-    </main>
-  )
+  return <LoginPanel area={AreaAutenticada} saude={<HealthBlock />} />
 }

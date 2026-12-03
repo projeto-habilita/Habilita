@@ -78,7 +78,7 @@ function DetalheComEdicao({ id, sessao, trabalhador, cadastrando, onOcupado }: P
   }
 
   return (
-    <div id={id} className="trabalhadores-panel__detalhe">
+    <div id={id} tabIndex={-1} className="trabalhadores-panel__detalhe ui-card">
       <SemaforoTrabalhador
         id={`${id}-semaforo`}
         sessao={sessao}
@@ -222,9 +222,9 @@ function AcoesTrabalhador({
   return (
     <div className="trabalhadores-panel__acoes">
       <section aria-labelledby={`${formularioId}-vinculo`}>
-        <h3 id={`${formularioId}-vinculo`} tabIndex={-1}>
+        <h2 id={`${formularioId}-vinculo`} tabIndex={-1}>
           Vincular a contrato
-        </h3>
+        </h2>
         <LoadingState
           active={contratos.estado.kind === 'loading'}
           message="Carregando contratos..."
@@ -266,9 +266,9 @@ function AcoesTrabalhador({
         {apresentarFeedback('vincular')}
       </section>
       <section aria-labelledby={`${formularioId}-upload`}>
-        <h3 id={`${formularioId}-upload`} tabIndex={-1}>
+        <h2 id={`${formularioId}-upload`} tabIndex={-1}>
           Enviar documento
-        </h3>
+        </h2>
         <LoadingState
           active={tipos.estado.kind === 'loading'}
           message="Carregando tipos de documento..."

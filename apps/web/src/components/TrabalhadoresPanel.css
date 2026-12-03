@@ -1,135 +1,78 @@
-.trabalhadores-panel {
-  margin-block: 1.5rem;
-  padding: 1.5rem;
-  border: 1px solid #dbe4ee;
-  border-radius: 12px;
-  background: #fff;
-}
-
 .trabalhadores-panel__header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 1rem;
 }
-
-.trabalhadores-panel__header h2 {
-  margin: 0;
-}
-
-.trabalhadores-panel__header p {
-  margin: 0.35rem 0 1rem;
-}
-
-.trabalhadores-panel__eyebrow {
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 700;
-  font-size: 0.8rem;
-  color: #174d83;
-}
-
-.trabalhadores-panel button {
-  padding: 0.6rem 1rem;
-  border: 1px solid #174d83;
-  border-radius: 8px;
-  background: #fff;
-  color: #174d83;
-  font: inherit;
-  cursor: pointer;
-}
-
-.trabalhadores-panel button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.trabalhadores-panel button:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 2px;
-}
-
 .trabalhadores-panel__empty {
   padding: 1.5rem;
   text-align: center;
-  border: 1px dashed #9fb1c4;
-  border-radius: 8px;
-  color: #475569;
+  border: 1px dashed #a6b8cd;
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+  color: var(--ui-muted);
 }
-
 .trabalhadores-panel__table-scroll {
   overflow-x: auto;
 }
-
 .trabalhadores-panel table {
   width: 100%;
+  min-width: 36rem;
   border-collapse: collapse;
   text-align: left;
 }
-
 .trabalhadores-panel caption {
   text-align: left;
-  padding-bottom: 0.6rem;
-  color: #475569;
+  padding: 1rem 1.15rem;
+  font-weight: 650;
 }
-
 .trabalhadores-panel th,
 .trabalhadores-panel td {
-  padding: 0.75rem;
-  border-bottom: 1px solid #dbe4ee;
+  padding: 0.75rem 1rem;
+  border-block-start: 1px solid var(--ui-border);
 }
-
-.trabalhadores-panel th {
-  background: #f1f5f9;
+.trabalhadores-panel thead th {
+  background: var(--ui-page);
+  color: var(--ui-muted);
+  font-size: 0.8rem;
 }
-
-.status-ativo {
-  color: #176340;
-  font-weight: 700;
+.trabalhadores-panel tbody th {
+  font-size: 0.9rem;
 }
-
-.status-inativo {
-  color: #9c2531;
-  font-weight: 700;
-}
-
 .trabalhadores-panel__pagination {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 1rem;
-  margin-top: 1.5rem;
+  gap: 0.65rem;
+  margin-top: 1.25rem;
 }
-
 .trabalhadores-panel__detalhe,
 .trabalhadores-panel__acoes {
   display: grid;
   gap: 1rem;
 }
-
+.trabalhadores-panel__detalhe {
+  margin-top: 1rem;
+  padding: clamp(0.75rem, 2.5vw, 1.25rem);
+}
 .trabalhadores-panel__acoes {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
 }
-
-.trabalhadores-panel__acoes section,
-.trabalhadores-panel__cadastro {
+.trabalhadores-panel__acoes section {
   min-width: 0;
   padding: 1rem;
-  border: 1px solid #dbe4ee;
-  border-radius: 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
 }
-
 .trabalhadores-panel__cadastro {
-  max-width: 40rem;
   margin-bottom: 1rem;
 }
-
 .trabalhadores-panel__acoes h3,
 .trabalhadores-panel__cadastro h3 {
   margin-top: 0;
 }
-
 .trabalhadores-panel__acoes fieldset,
 .trabalhadores-panel__cadastro fieldset {
   display: grid;
@@ -139,41 +82,29 @@
   padding: 0;
   border: 0;
 }
-
 .trabalhadores-panel__legenda,
 .trabalhadores-panel__cadastro legend {
   margin-bottom: 0.5rem;
   padding: 0;
 }
-
 .trabalhadores-panel__acoes select,
 .trabalhadores-panel__cadastro select {
   width: 100%;
   padding: 0.6rem;
-  border: 1px solid #64748b;
-  border-radius: 6px;
-  background: #fff;
-  color: #172033;
-  font: inherit;
+  border: 1px solid #8299b5;
+  border-radius: 8px;
+  background: var(--ui-surface);
+  color: var(--ui-ink);
 }
-
-.trabalhadores-panel__acoes select:focus-visible,
-.trabalhadores-panel__cadastro select:focus-visible {
-  outline: 2px solid #174d83;
-  outline-offset: 2px;
-}
-
 .trabalhadores-panel__acoes button,
 .trabalhadores-panel__cadastro button {
   justify-self: start;
   margin-top: 0.25rem;
 }
-
 .trabalhadores-panel__acoes [role='alert'],
 .trabalhadores-panel__cadastro [role='alert'] {
-  color: #9c2531;
+  color: #982f34;
 }
-
 .trabalhadores-panel__acoes p[role='status']:empty,
 .trabalhadores-panel__cadastro p[role='status']:empty {
   margin: 0;

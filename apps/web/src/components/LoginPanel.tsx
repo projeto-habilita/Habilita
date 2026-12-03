@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
 import { FirebaseError } from 'firebase/app'
 import {
   getIdTokenResult,
@@ -10,6 +17,7 @@ import {
 import { auth } from '../lib/firebase'
 import { papelValido, type Papel } from '../lib/permissoes'
 import { FormField } from './FormField'
+import { MarcaHabilita } from './MarcaHabilita'
 import './LoginPanel.css'
 
 export type SessaoAutenticada = {
@@ -20,8 +28,39 @@ export type SessaoAutenticada = {
   terceirizadaId?: string
 }
 
+export type ControlesSessao = {
+  sair: () => void
+  enviando: boolean
+  erro: string
+}
+
+export type AreaSessaoProps = {
+  sessao: SessaoAutenticada
+  controles: ControlesSessao
+  saude: ReactNode
+}
+
 type LoginPanelProps = {
-  children: (sessao: SessaoAutenticada) => ReactNode
+  area: ComponentType<AreaSessaoProps>
+  saude: ReactNode
+}
+
+function TelaAcesso({ children, saude }: { children: ReactNode; saude: ReactNode }) {
+  return (
+    <main className="acesso">
+      <div className="acesso__marca">
+        <MarcaHabilita />
+        <div>
+          <h1>Segurança começa com informação em dia.</h1>
+          <p>Acompanhe a conformidade documental de trabalhadores e contratos.</p>
+        </div>
+      </div>
+      <div className="acesso__painel">
+        {children}
+        {saude}
+      </div>
+    </main>
+  )
 }
 
 async function obterSessao(usuario: User): Promise<SessaoAutenticada> {
@@ -68,7 +107,7 @@ function mensagemAutenticacao(erro: unknown): string {
   return 'Não foi possível concluir a autenticação.'
 }
 
-export function LoginPanel({ children }: LoginPanelProps) {
+export function LoginPanel({ area: Area, saude }: LoginPanelProps) {
   const [email, setEmail] = useState('')
   const [senha, setSenha] = useState('')
   const [sessao, setSessao] = useState<SessaoAutenticada | null>(null)
@@ -170,21 +209,25 @@ export function LoginPanel({ children }: LoginPanelProps) {
 
   if (!auth) {
     return (
-      <section aria-labelledby="login-title" className="login-panel">
-        <h2 id="login-title">Acesso ao Habilita</h2>
-        <p role="alert">
-          Firebase Auth não configurado neste ambiente. É necessário definir as variáveis
-          VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN e VITE_FIREBASE_PROJECT_ID no build.
-        </p>
-      </section>
+      <TelaAcesso saude={saude}>
+        <section aria-labelledby="login-title" className="login-panel">
+          <h2 id="login-title">Acesso ao Habilita</h2>
+          <p role="alert">
+            Firebase Auth não configurado neste ambiente. É necessário definir as variáveis
+            VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN e VITE_FIREBASE_PROJECT_ID no build.
+          </p>
+        </section>
+      </TelaAcesso>
     )
   }
 
   if (verificando) {
     return (
-      <section aria-label="Autenticação" className="login-panel" aria-live="polite">
-        <p>Verificando autenticação...</p>
-      </section>
+      <TelaAcesso saude={saude}>
+        <section aria-label="Autenticação" className="login-panel" aria-live="polite">
+          <p>Verificando autenticação...</p>
+        </section>
+      </TelaAcesso>
     )
   }
 
@@ -196,64 +239,56 @@ export function LoginPanel({ children }: LoginPanelProps) {
       sessao.terceirizadaId,
     ])
     return (
-      <>
-        <section aria-labelledby="session-title" className="login-panel">
-          <h2 id="session-title">Sessão autenticada</h2>
-          <p role="status">Login realizado com sucesso.</p>
-          <dl className="login-panel__details">
-            <dt>Usuário</dt>
-            <dd>{sessao.email}</dd>
-            <dt>Perfil</dt>
-            <dd>{sessao.papel}</dd>
-          </dl>
-          {erro && <p role="alert">{erro}</p>}
-          <button type="button" onClick={() => void sair()} disabled={enviando}>
-            {enviando ? 'Saindo...' : 'Sair'}
-          </button>
-        </section>
-        <Fragment key={escopo}>{children(sessao)}</Fragment>
-      </>
+      <Area
+        key={escopo}
+        sessao={sessao}
+        controles={{ sair: () => void sair(), enviando, erro }}
+        saude={saude}
+      />
     )
   }
 
   return (
-    <section aria-labelledby="login-title" className="login-panel">
-      <h2 id="login-title">Acesso ao Habilita</h2>
-      <p>Entre com as credenciais do seu perfil para acessar o sistema.</p>
-      <form onSubmit={(event) => void entrar(event)}>
-        <FormField
-          id="login-email"
-          name="email"
-          type="email"
-          label="E-mail"
-          autoComplete="username"
-          placeholder="Digite seu e-mail"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          required
-          disabled={enviando}
-        />
-        <FormField
-          id="login-password"
-          name="password"
-          type="password"
-          label="Senha"
-          autoComplete="current-password"
-          placeholder="Digite sua senha"
-          value={senha}
-          onChange={(event) => setSenha(event.target.value)}
-          required
-          disabled={enviando}
-        />
-        {erro && (
-          <p role="alert" className="login-panel__error">
-            {erro}
-          </p>
-        )}
-        <button type="submit" disabled={enviando}>
-          {enviando ? 'Entrando...' : 'Entrar'}
-        </button>
-      </form>
-    </section>
+    <TelaAcesso saude={saude}>
+      <section aria-labelledby="login-title" className="login-panel">
+        <p className="ui-kicker">Acesso à plataforma</p>
+        <h2 id="login-title">Entrar na plataforma</h2>
+        <p>Entre com as credenciais do seu perfil para acessar o sistema.</p>
+        <form onSubmit={(event) => void entrar(event)}>
+          <FormField
+            id="login-email"
+            name="email"
+            type="email"
+            label="E-mail"
+            autoComplete="username"
+            placeholder="Digite seu e-mail"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            required
+            disabled={enviando}
+          />
+          <FormField
+            id="login-password"
+            name="password"
+            type="password"
+            label="Senha"
+            autoComplete="current-password"
+            placeholder="Digite sua senha"
+            value={senha}
+            onChange={(event) => setSenha(event.target.value)}
+            required
+            disabled={enviando}
+          />
+          {erro && (
+            <p role="alert" className="login-panel__error">
+              {erro}
+            </p>
+          )}
+          <button type="submit" className="ui-button ui-button--primary" disabled={enviando}>
+            {enviando ? 'Entrando...' : 'Entrar'}
+          </button>
+        </form>
+      </section>
+    </TelaAcesso>
   )
 }

@@ -77,10 +77,16 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
   const [sucesso, setSucesso] = useState('')
   const [urlVisualizacao, setUrlVisualizacao] = useState('')
   const acaoPendente = useRef<AbortController | null>(null)
+  const dialogRejeicao = useRef<HTMLDialogElement>(null)
+  const tituloRevisao = useRef<HTMLHeadingElement>(null)
   const cursor = cursores[indice] ?? null
   const ocupado = acaoEmAndamento !== null
 
   useEffect(() => () => acaoPendente.current?.abort(), [])
+
+  useEffect(() => {
+    if (selecionado) tituloRevisao.current?.focus()
+  }, [selecionado])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -228,18 +234,21 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
 
   function enviarRejeicao(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    dialogRejeicao.current?.close()
     void revisar('rejeicao')
   }
 
   return (
-    <section className="aprovacoes-panel" aria-labelledby="j3-title">
+    <section className="aprovacoes-panel ui-jornada" aria-labelledby="j3-title">
       <div className="aprovacoes-panel__header">
         <div>
-          <p className="aprovacoes-panel__eyebrow">Jornada J3</p>
-          <h2 id="j3-title" tabIndex={-1}>
+          <p className="ui-kicker">Análise documental</p>
+          <h1 id="j3-title" tabIndex={-1}>
             Fila de aprovação
-          </h2>
-          <p>Documentos pendentes de revisão pela equipe autorizada.</p>
+          </h1>
+          <p className="ui-lead">
+            Visualize e decida sobre documentos enviados pelas terceirizadas.
+          </p>
         </div>
         <button type="button" onClick={atualizar} disabled={ocupado || estado.kind === 'loading'}>
           Atualizar
@@ -259,94 +268,141 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
           retryFocusId="j3-title"
         />
       )}
-      {estado.kind === 'success' && estado.pagina.itens.length === 0 && (
-        <p role="status" className="aprovacoes-panel__empty">
-          Não há documentos pendentes nesta página.
-        </p>
-      )}
-      {estado.kind === 'success' && estado.pagina.itens.length > 0 && (
-        <div className="aprovacoes-panel__scroll">
-          <table>
-            <caption>Documentos aguardando revisão — página {indice + 1}</caption>
-            <thead>
-              <tr>
-                <th scope="col">Trabalhador</th>
-                <th scope="col">Tipo</th>
-                <th scope="col">Validade</th>
-                <th scope="col">Ação</th>
-              </tr>
-            </thead>
-            <tbody>
-              {estado.pagina.itens.map((documento) => (
-                <tr key={documento.id}>
-                  <td>{documento.trabalhadorId}</td>
-                  <td>{documento.tipoDocumentoId}</td>
-                  <td>{documento.validoAte}</td>
-                  <td>
+      {estado.kind === 'success' && (
+        <div className="aprovacoes-panel__grade">
+          <section className="ui-card aprovacoes-panel__fila" aria-labelledby="fila-pendentes">
+            <h2 id="fila-pendentes">Pendentes de análise</h2>
+            {estado.pagina.itens.length === 0 ? (
+              <p role="status" className="aprovacoes-panel__empty">
+                Não há documentos pendentes nesta página.
+              </p>
+            ) : (
+              <ul aria-label={`Documentos aguardando revisão — página ${indice + 1}`}>
+                {estado.pagina.itens.map((documento) => (
+                  <li key={documento.id}>
                     <button
+                      className="aprovacoes-panel__item"
                       type="button"
                       disabled={ocupado}
                       onClick={() => selecionar(documento.id)}
                       aria-expanded={selecionado === documento.id}
+                      aria-controls="painel-revisao"
                     >
-                      {selecionado === documento.id ? 'Fechar' : 'Revisar'}
+                      <span className="aprovacoes-panel__documento" aria-hidden="true">
+                        <svg
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.7"
+                        >
+                          <path d="M5 3h9l5 5v13H5zM14 3v5h5M8 12h8m-8 4h8" />
+                        </svg>
+                      </span>
+                      <span>
+                        <strong>{documento.tipoDocumentoId}</strong>
+                        <span>Trabalhador {documento.trabalhadorId}</span>
+                        <span>Válido até {documento.validoAte.split('-').reverse().join('/')}</span>
+                      </span>
+                      <span aria-hidden="true">→</span>
                     </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <div id="painel-revisao" className="ui-card aprovacoes-panel__review">
+            {selecionado && estado.pagina.itens.some((item) => item.id === selecionado) ? (
+              <>
+                <h2 ref={tituloRevisao} tabIndex={-1}>
+                  Revisão do documento
+                </h2>
+                <p>Confira o arquivo antes de aprovar ou rejeitar.</p>
+                <button type="button" onClick={() => void obterVisualizacao()} disabled={ocupado}>
+                  Gerar link de visualização
+                </button>
+                <LoadingState
+                  active={ocupado}
+                  message={acaoEmAndamento ? MENSAGENS_ACAO[acaoEmAndamento] : ''}
+                />
+                {urlVisualizacao && (
+                  <p>
+                    <a href={urlVisualizacao} target="_blank" rel="noopener noreferrer">
+                      Abrir arquivo em outra aba (link temporário)
+                    </a>
+                  </p>
+                )}
+                {erroAcao && (
+                  <p role="alert" className="aprovacoes-panel__error">
+                    {erroAcao}
+                  </p>
+                )}
+                <div className="aprovacoes-panel__actions">
+                  <button
+                    type="button"
+                    className="ui-button--verde"
+                    onClick={() => void revisar('aprovacao')}
+                    disabled={ocupado}
+                  >
+                    Confirmar aprovação
+                  </button>
+                  <button
+                    type="button"
+                    className="ui-button--perigo"
+                    onClick={() => dialogRejeicao.current?.showModal()}
+                    disabled={ocupado}
+                  >
+                    Rejeitar documento
+                  </button>
+                </div>
+                <dialog
+                  ref={dialogRejeicao}
+                  className="ui-dialog"
+                  aria-labelledby="titulo-rejeicao"
+                >
+                  <h3 id="titulo-rejeicao">Rejeitar documento</h3>
+                  <form onSubmit={enviarRejeicao}>
+                    <label htmlFor="motivo-rejeicao">
+                      Motivo da rejeição (10 a 500 caracteres)
+                    </label>
+                    <textarea
+                      id="motivo-rejeicao"
+                      value={motivo}
+                      onChange={(event) => setMotivo(event.target.value)}
+                      minLength={10}
+                      maxLength={500}
+                      required
+                      disabled={ocupado}
+                      rows={3}
+                    />
+                    <div className="ui-actions">
+                      <button type="button" onClick={() => dialogRejeicao.current?.close()}>
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        className="ui-button--perigo"
+                        disabled={ocupado || motivo.trim().length < 10}
+                      >
+                        Confirmar rejeição
+                      </button>
+                    </div>
+                  </form>
+                </dialog>
+              </>
+            ) : (
+              <div className="aprovacoes-panel__placeholder">
+                <span className="aprovacoes-panel__documento" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+                    <path d="M5 3h9l5 5v13H5zM14 3v5h5M8 12h8m-8 4h8" />
+                  </svg>
+                </span>
+                <h2>Selecione um documento</h2>
+                <p>Escolha um item da fila para visualizar e revisar.</p>
+              </div>
+            )}
+          </div>
         </div>
       )}
-
-      {selecionado &&
-        estado.kind === 'success' &&
-        estado.pagina.itens.some((item) => item.id === selecionado) && (
-          <div className="aprovacoes-panel__review">
-            <h3>Revisão do documento</h3>
-            <p>Confira o arquivo antes de aprovar ou rejeitar.</p>
-            <button type="button" onClick={() => void obterVisualizacao()} disabled={ocupado}>
-              Gerar link de visualização
-            </button>
-            <LoadingState
-              active={ocupado}
-              message={acaoEmAndamento ? MENSAGENS_ACAO[acaoEmAndamento] : ''}
-            />
-            {urlVisualizacao && (
-              <p>
-                <a href={urlVisualizacao} target="_blank" rel="noopener noreferrer">
-                  Abrir arquivo em outra aba (link temporário)
-                </a>
-              </p>
-            )}
-            {erroAcao && (
-              <p role="alert" className="aprovacoes-panel__error">
-                {erroAcao}
-              </p>
-            )}
-            <div className="aprovacoes-panel__actions">
-              <button type="button" onClick={() => void revisar('aprovacao')} disabled={ocupado}>
-                Confirmar aprovação
-              </button>
-              <form onSubmit={enviarRejeicao}>
-                <label htmlFor="motivo-rejeicao">Motivo da rejeição (10 a 500 caracteres)</label>
-                <textarea
-                  id="motivo-rejeicao"
-                  value={motivo}
-                  onChange={(event) => setMotivo(event.target.value)}
-                  minLength={10}
-                  maxLength={500}
-                  required
-                  disabled={ocupado}
-                  rows={3}
-                />
-                <button type="submit" disabled={ocupado || motivo.trim().length < 10}>
-                  Rejeitar documento
-                </button>
-              </form>
-            </div>
-          </div>
-        )}
 
       {estado.kind === 'success' && (
         <nav
