@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { getIdToken } from 'firebase/auth'
+import { ErroApi, lerJsonApi, mensagemFalhaApi, requisitarApi } from '../lib/api'
 import type { SessaoAutenticada } from './LoginPanel'
 import { ErrorState } from './ErrorState'
 import { LoadingState } from './LoadingState'
@@ -17,6 +18,13 @@ type Documento = {
 type Pagina = { itens: Documento[]; proximoCursor: string | null }
 type Estado =
   { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'success'; pagina: Pagina }
+
+type Acao = 'aprovacao' | 'rejeicao' | 'visualizacao'
+const MENSAGENS_ACAO: Record<Acao, string> = {
+  aprovacao: 'Aprovando documento...',
+  rejeicao: 'Rejeitando documento...',
+  visualizacao: 'Gerando link de visualização...',
+}
 
 function ehDocumento(valor: unknown): valor is Documento {
   if (!valor || typeof valor !== 'object') return false
@@ -43,19 +51,18 @@ function ehPagina(valor: unknown): valor is Pagina {
   )
 }
 
-function urlApi(caminho: string): string {
-  const base = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '') ?? ''
-  return base ? `${base}${caminho}` : `/api${caminho}`
-}
-
 function mensagemErro(status: number): string {
   if (status === 401)
     return 'A API não aceitou a sessão (HTTP 401). Se persistir após entrar novamente, contate o suporte.'
   if (status === 403) return 'Seu perfil não pode revisar documentos.'
   if (status === 404) return 'O documento não foi encontrado ou está fora do seu acesso.'
   if (status === 409) return 'Este documento já foi revisado. Atualize a fila.'
-  if (status === 503) return 'A API está temporariamente indisponível.'
+  if (status >= 500) return 'A API está temporariamente indisponível.'
   return `Não foi possível concluir a operação (HTTP ${status}).`
+}
+
+function ehLink(valor: unknown): valor is { url: string } {
+  return !!valor && typeof valor === 'object' && 'url' in valor && typeof valor.url === 'string'
 }
 
 export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
@@ -65,44 +72,41 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
   const [atualizacoes, setAtualizacoes] = useState(0)
   const [selecionado, setSelecionado] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
-  const [ocupado, setOcupado] = useState(false)
+  const [acaoEmAndamento, setAcaoEmAndamento] = useState<Acao | null>(null)
   const [erroAcao, setErroAcao] = useState('')
   const [sucesso, setSucesso] = useState('')
   const [urlVisualizacao, setUrlVisualizacao] = useState('')
   const acaoPendente = useRef<AbortController | null>(null)
   const cursor = cursores[indice] ?? null
+  const ocupado = acaoEmAndamento !== null
 
   useEffect(() => () => acaoPendente.current?.abort(), [])
 
   useEffect(() => {
     const controller = new AbortController()
     async function carregar(): Promise<void> {
-      setEstado({ kind: 'loading' })
       try {
-        const token = await getIdToken(sessao.usuario)
-        if (controller.signal.aborted) return
-        const params = new URLSearchParams({ statusRevisao: 'PENDENTE', limite: '20' })
+        const params = new URLSearchParams({ status: 'PENDENTE', limite: '20' })
         if (cursor) params.set('cursor', cursor)
-        const resposta = await fetch(urlApi(`/documentos?${params.toString()}`), {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store',
-          signal: controller.signal,
-        })
-        if (controller.signal.aborted) return
-        if (!resposta.ok) {
-          setEstado({ kind: 'error', message: mensagemErro(resposta.status) })
-          return
-        }
-        const dados: unknown = await resposta.json()
-        if (controller.signal.aborted) return
-        if (!ehPagina(dados)) {
-          setEstado({ kind: 'error', message: 'A API retornou uma fila em formato inesperado.' })
-          return
-        }
-        setEstado({ kind: 'success', pagina: dados })
-      } catch {
+        const dados = await requisitarApi(
+          `/documentos?${params}`,
+          {
+            obterToken: () => getIdToken(sessao.usuario),
+            cache: 'no-store',
+            signal: controller.signal,
+            mensagemStatus: (status) =>
+              status === 403
+                ? 'Seu perfil não pode consultar a fila de aprovação.'
+                : mensagemErro(status),
+          },
+          (resposta) => lerJsonApi(resposta, ehPagina),
+        )
         if (!controller.signal.aborted) {
-          setEstado({ kind: 'error', message: 'Não foi possível conectar à API.' })
+          setEstado({ kind: 'success', pagina: dados })
+        }
+      } catch (erro) {
+        if (!controller.signal.aborted) {
+          setEstado({ kind: 'error', message: mensagemFalhaApi(erro) })
         }
       }
     }
@@ -111,6 +115,7 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
   }, [sessao.usuario, cursor, atualizacoes])
 
   function atualizar() {
+    setEstado({ kind: 'loading' })
     setErroAcao('')
     setSucesso('')
     setAtualizacoes((numero) => numero + 1)
@@ -124,89 +129,84 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
     setUrlVisualizacao('')
   }
 
-  async function requisitar(
+  function requisitar<T>(
     caminho: string,
     signal: AbortSignal,
+    ler: (resposta: Response) => T | Promise<T>,
+    escrita: boolean,
     corpo?: { motivo: string },
-  ): Promise<Response> {
-    const token = await getIdToken(sessao.usuario)
-    signal.throwIfAborted()
-    return fetch(urlApi(caminho), {
-      method: 'POST',
-      signal,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(corpo ? { 'Content-Type': 'application/json' } : {}),
+  ): Promise<T> {
+    return requisitarApi(
+      caminho,
+      {
+        method: 'POST',
+        signal,
+        obterToken: () => getIdToken(sessao.usuario),
+        mensagemStatus: mensagemErro,
+        escrita,
+        headers: corpo ? { 'Content-Type': 'application/json' } : undefined,
+        body: corpo ? JSON.stringify(corpo) : undefined,
       },
-      body: corpo ? JSON.stringify(corpo) : undefined,
-    })
+      ler,
+    )
   }
 
   async function revisar(acao: 'aprovacao' | 'rejeicao') {
-    if (!selecionado || ocupado) return
+    if (!selecionado || acaoPendente.current) return
     const justificativa = motivo.trim()
     if (acao === 'rejeicao' && (justificativa.length < 10 || justificativa.length > 500)) {
       setErroAcao('Informe uma justificativa entre 10 e 500 caracteres.')
       return
     }
-    setOcupado(true)
+    setAcaoEmAndamento(acao)
     const controller = new AbortController()
     acaoPendente.current = controller
     setErroAcao('')
     setSucesso('')
     try {
-      const resposta = await requisitar(
+      await requisitar(
         `/documentos/${encodeURIComponent(selecionado)}/${acao}`,
         controller.signal,
+        () => undefined,
+        true,
         acao === 'rejeicao' ? { motivo: justificativa } : undefined,
       )
       if (controller.signal.aborted) return
-      if (!resposta.ok) {
-        setErroAcao(mensagemErro(resposta.status))
-        return
-      }
       setSucesso(acao === 'aprovacao' ? 'Documento aprovado.' : 'Documento rejeitado.')
       setSelecionado(null)
       setMotivo('')
       setUrlVisualizacao('')
       setCursores([null])
       setIndice(0)
+      setEstado({ kind: 'loading' })
       setAtualizacoes((numero) => numero + 1)
-    } catch {
+    } catch (erro) {
       if (!controller.signal.aborted) {
-        setErroAcao('Falha de conexão. Confira se a operação foi registrada antes de repetir.')
+        setErroAcao(mensagemFalhaApi(erro))
       }
     } finally {
       acaoPendente.current = null
-      if (!controller.signal.aborted) setOcupado(false)
+      if (!controller.signal.aborted) setAcaoEmAndamento(null)
     }
   }
 
   async function obterVisualizacao() {
-    if (!selecionado || ocupado) return
-    setOcupado(true)
+    if (!selecionado || acaoPendente.current) return
+    setAcaoEmAndamento('visualizacao')
     const controller = new AbortController()
     acaoPendente.current = controller
     setErroAcao('')
     setUrlVisualizacao('')
     try {
-      const resposta = await requisitar(
+      const dados = await requisitar(
         `/documentos/${encodeURIComponent(selecionado)}/url-download`,
         controller.signal,
+        (resposta) =>
+          lerJsonApi(resposta, ehLink, () => new ErroApi('A API retornou um link inválido.')),
+        false,
       )
       if (controller.signal.aborted) return
-      if (!resposta.ok) {
-        setErroAcao(mensagemErro(resposta.status))
-        return
-      }
-      const dados: unknown = await resposta.json()
-      if (controller.signal.aborted) return
-      if (
-        !dados ||
-        typeof dados !== 'object' ||
-        !('url' in dados) ||
-        typeof dados.url !== 'string'
-      ) {
+      if (!URL.canParse(dados.url)) {
         setErroAcao('A API retornou um link inválido.')
         return
       }
@@ -216,13 +216,13 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
         return
       }
       setUrlVisualizacao(link.href)
-    } catch {
+    } catch (erro) {
       if (!controller.signal.aborted) {
-        setErroAcao('Não foi possível obter o link temporário do documento.')
+        setErroAcao(mensagemFalhaApi(erro))
       }
     } finally {
       acaoPendente.current = null
-      if (!controller.signal.aborted) setOcupado(false)
+      if (!controller.signal.aborted) setAcaoEmAndamento(null)
     }
   }
 
@@ -236,7 +236,9 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
       <div className="aprovacoes-panel__header">
         <div>
           <p className="aprovacoes-panel__eyebrow">Jornada J3</p>
-          <h2 id="j3-title">Fila de aprovação</h2>
+          <h2 id="j3-title" tabIndex={-1}>
+            Fila de aprovação
+          </h2>
           <p>Documentos pendentes de revisão pela equipe autorizada.</p>
         </div>
         <button type="button" onClick={atualizar} disabled={ocupado || estado.kind === 'loading'}>
@@ -244,13 +246,19 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
         </button>
       </div>
 
-      {sucesso && (
-        <p role="status" className="aprovacoes-panel__success">
-          {sucesso}
-        </p>
+      <div role="status">{sucesso && <p className="aprovacoes-panel__success">{sucesso}</p>}</div>
+      <LoadingState
+        active={estado.kind === 'loading'}
+        message="Carregando documentos pendentes..."
+      />
+      {estado.kind === 'error' && (
+        <ErrorState
+          message={estado.message}
+          onRetry={atualizar}
+          retryLabel="Tentar novamente carregar a fila de aprovação"
+          retryFocusId="j3-title"
+        />
       )}
-      {estado.kind === 'loading' && <LoadingState message="Carregando documentos pendentes..." />}
-      {estado.kind === 'error' && <ErrorState message={estado.message} onRetry={atualizar} />}
       {estado.kind === 'success' && estado.pagina.itens.length === 0 && (
         <p role="status" className="aprovacoes-panel__empty">
           Não há documentos pendentes nesta página.
@@ -300,6 +308,10 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
             <button type="button" onClick={() => void obterVisualizacao()} disabled={ocupado}>
               Gerar link de visualização
             </button>
+            <LoadingState
+              active={ocupado}
+              message={acaoEmAndamento ? MENSAGENS_ACAO[acaoEmAndamento] : ''}
+            />
             {urlVisualizacao && (
               <p>
                 <a href={urlVisualizacao} target="_blank" rel="noopener noreferrer">
@@ -314,7 +326,7 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
             )}
             <div className="aprovacoes-panel__actions">
               <button type="button" onClick={() => void revisar('aprovacao')} disabled={ocupado}>
-                {ocupado ? 'Processando...' : 'Confirmar aprovação'}
+                Confirmar aprovação
               </button>
               <form onSubmit={enviarRejeicao}>
                 <label htmlFor="motivo-rejeicao">Motivo da rejeição (10 a 500 caracteres)</label>
@@ -347,6 +359,7 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
             onClick={() => {
               setSelecionado(null)
               setIndice((atual) => atual - 1)
+              setEstado({ kind: 'loading' })
             }}
           >
             Anterior
@@ -360,6 +373,7 @@ export function AprovacoesPanel({ sessao }: { sessao: SessaoAutenticada }) {
                 setCursores((lista) => [...lista.slice(0, indice + 1), estado.pagina.proximoCursor])
                 setSelecionado(null)
                 setIndice((atual) => atual + 1)
+                setEstado({ kind: 'loading' })
               }
             }}
           >
