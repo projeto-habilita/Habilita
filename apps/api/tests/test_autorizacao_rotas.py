@@ -336,18 +336,7 @@ ROTAS_OPENAPI_AUTH: tuple[EspecificacaoRotaAuth, ...] = (
     ),
 )
 
-DIVERGENCIAS_X_PAPEIS_IMPLEMENTADAS: dict[tuple[str, str], str] = {
-    ("criarTrabalhador", "analista_sst"): (
-        "Defeito de contrato: POST /trabalhadores permite 'analista_sst' em "
-        "src/habilita/trabalhadores/rotas.py, mas openapi.yaml restringe x-papeis "
-        "a [admin_contratante, terceirizada]."
-    ),
-    ("enviarDocumento", "analista_sst"): (
-        "Defeito de contrato: POST /trabalhadores/{trabalhadorId}/documentos permite "
-        "'analista_sst' em src/habilita/trabalhadores/rotas.py, mas openapi.yaml "
-        "restringe x-papeis a [terceirizada, admin_contratante]."
-    ),
-}
+DIVERGENCIAS_X_PAPEIS_IMPLEMENTADAS: dict[tuple[str, str], str] = {}
 
 
 def _modo_remoto_ativo() -> bool:
