@@ -16,3 +16,15 @@ a:focus-visible {
   outline: 3px solid #2463eb;
   outline-offset: 2px;
 }
+
+.jornadas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  margin: 1.5rem 0;
+}
+
+.jornadas a {
+  color: #194bb7;
+  font-weight: 600;
+}
