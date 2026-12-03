@@ -6,9 +6,9 @@ Cobre todas as 29 operações (25 caminhos) do `openapi.yaml` em 4 eixos:
 3. Cada perfil não autorizado dentre `admin_contratante`, `analista_sst`,
    `terceirizada`, `porteiro` (e segredo ausente/inválido no job interno) -> 403/401.
 4. Acesso cross-tenant (`tnt_beta` <-> `tnt_alfa`) e cross-terceirizada
-   (`ter_alfa_2` <-> `ter_alfa_1`) -> 404 (anti-enumeração conforme ADR 0002).
+   (`ter_alfa_1` -> `ter_alfa_2`) -> 404 (anti-enumeração conforme ADR 0002).
 
-Suporta execução pós-deploy no Render (`[QA-08]`) via variável `HABILITA_BASE_URL` (usando
+Suporta execução pós-deploy na Vercel (`[QA-08]`) via variável `HABILITA_BASE_URL` (usando
 `httpx.Client` apenas em rotas `GET` seguras, exigindo tokens reais `HABILITA_TOKEN_*`)
 e usa `TestClient(app)` por padrão em ambiente local/CI.
 """
@@ -16,6 +16,7 @@ e usa `TestClient(app)` por padrão em ambiente local/CI.
 from __future__ import annotations
 
 import datetime
+import hashlib
 import io
 import os
 from collections.abc import Generator
@@ -26,7 +27,10 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from habilita.armazenamento import construir_caminho
+from habilita.cadastros.repositorio import _BANCO_CONTRATOS
 from habilita.main import app
+from habilita.trabalhadores.repositorio import _BANCO_DOCUMENTOS, _derivar_uuid_arquivo
 
 from .conftest import (
     CPF_TRB_ALFA_1,
@@ -35,6 +39,7 @@ from .conftest import (
     DOC_ALFA_1_ASO,
     DOC_BETA_1_ASO,
     TER_ALFA_1,
+    TER_ALFA_2,
     TNT_ALFA,
     TNT_BETA,
     TRB_ALFA_1,
@@ -42,6 +47,9 @@ from .conftest import (
     TRB_BETA_1,
     criar_headers_autenticados,
 )
+
+CTR_ALFA_3 = "ctr_alfa_3"
+DOC_ALFA_Y1_ASO = "doc_alfa_y1_aso"
 
 PAPEIS_USUARIOS: tuple[str, ...] = (
     "admin_contratante",
@@ -365,6 +373,55 @@ def cliente_http() -> Generator[TestClient | httpx.Client, None, None]:
             yield test_client
 
 
+@pytest.fixture(autouse=True)
+def _garantir_recursos_ter_alfa_2_locais(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Garante em memória os registros canônicos da `ter_alfa_2` do seed determinístico."""
+    if _modo_remoto_ativo():
+        return
+
+    monkeypatch.setitem(
+        _BANCO_CONTRATOS[TNT_ALFA],
+        CTR_ALFA_3,
+        {
+            "id": CTR_ALFA_3,
+            "identificador": "CTR-ALFA-003",
+            "terceirizadaId": TER_ALFA_2,
+            "dataInicio": "2026-01-01",
+            "dataFim": "2026-12-31",
+            "vigente": True,
+            "versaoMatriz": 1,
+            "exigencias": ["tip_aso"],
+        },
+    )
+    monkeypatch.setitem(
+        _BANCO_DOCUMENTOS[TNT_ALFA],
+        DOC_ALFA_Y1_ASO,
+        {
+            "id": DOC_ALFA_Y1_ASO,
+            "trabalhadorId": TRB_ALFA_Y1,
+            "tipoDocumentoId": "tip_aso",
+            "validoAte": "2027-01-01",
+            "statusRevisao": "APROVADO",
+            "enviadoEm": "2026-10-15T10:00:00Z",
+            "dataEmissao": "2026-01-01",
+            "revisadoEm": "2026-10-16T14:00:00Z",
+            "motivoRejeicao": None,
+            "situacaoValidade": "VALIDO",
+            "arquivo": {
+                "caminho": construir_caminho(
+                    TNT_ALFA,
+                    TRB_ALFA_Y1,
+                    DOC_ALFA_Y1_ASO,
+                    f"{_derivar_uuid_arquivo(TNT_ALFA, TRB_ALFA_Y1, DOC_ALFA_Y1_ASO)}.pdf",
+                ),
+                "contentType": "application/pdf",
+                "tamanhoBytes": 1024,
+                "sha256": hashlib.sha256(b"conteudo-ficticio-alfa-y1").hexdigest(),
+            },
+        },
+    )
+
+
 def _headers_para_papel(
     papel: str,
     tenant_id: str = TNT_ALFA,
@@ -377,11 +434,8 @@ def _headers_para_papel(
             ("analista_sst", TNT_ALFA, None): "HABILITA_TOKEN_ANALISTA",
             ("terceirizada", TNT_ALFA, None): "HABILITA_TOKEN_TERCEIRIZADA",
             ("terceirizada", TNT_ALFA, TER_ALFA_1): "HABILITA_TOKEN_TERCEIRIZADA",
-            ("terceirizada", TNT_ALFA, "ter_alfa_2"): "HABILITA_TOKEN_TERCEIRIZADA_2",
             ("porteiro", TNT_ALFA, None): "HABILITA_TOKEN_PORTEIRO",
             ("admin_contratante", TNT_BETA, None): "HABILITA_TOKEN_ADMIN_B",
-            ("analista_sst", TNT_BETA, None): "HABILITA_TOKEN_ANALISTA_B",
-            ("terceirizada", TNT_BETA, None): "HABILITA_TOKEN_TERCEIRIZADA_B",
         }
         nome_var = (
             mapa_env.get((papel, tenant_id, terc_id))
@@ -497,7 +551,7 @@ TOKENS_INVALIDOS: tuple[tuple[str, dict[str, str]], ...] = (
         {"Authorization": "Bearer eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjF9.assinatura-expirada"},
     ),
     ("esquema_basic", {"Authorization": "Basic dXN1YXJpbzpzZW5oYQ=="}),
-    ("bearer_vazio", {"Authorization": "Bearer "}),
+    ("bearer_vazio", {"Authorization": "Bearer"}),
 )
 
 
@@ -653,24 +707,24 @@ def _espec_por_id(op_id: str) -> EspecificacaoRotaAuth:
             f"/trabalhadores/{TRB_ALFA_1}/documentos",
             None,
         ),
-        ("obterDocumento", "analista_sst", TNT_BETA, f"/documentos/{DOC_ALFA_1_ASO}", None),
+        ("obterDocumento", "admin_contratante", TNT_BETA, f"/documentos/{DOC_ALFA_1_ASO}", None),
         (
             "gerarUrlDownload",
-            "analista_sst",
+            "admin_contratante",
             TNT_BETA,
             f"/documentos/{DOC_ALFA_1_ASO}/url-download",
             None,
         ),
         (
             "aprovarDocumento",
-            "analista_sst",
+            "admin_contratante",
             TNT_BETA,
             f"/documentos/{DOC_ALFA_1_ASO}/aprovacao",
             None,
         ),
         (
             "rejeitarDocumento",
-            "analista_sst",
+            "admin_contratante",
             TNT_BETA,
             f"/documentos/{DOC_ALFA_1_ASO}/rejeicao",
             None,
@@ -715,18 +769,16 @@ def test_eixo4_acesso_cross_tenant_retorna_404_anti_enumeracao(
 @pytest.mark.parametrize(
     ("op_id", "terc_atacante", "caminho_alvo"),
     [
-        ("obterContrato", "ter_alfa_2", f"/contratos/{CTR_ALFA_1}"),
-        ("alocarTrabalhador", "ter_alfa_2", f"/contratos/{CTR_ALFA_1}/alocacoes"),
-        ("obterTrabalhador", "ter_alfa_2", f"/trabalhadores/{TRB_ALFA_1}"),
-        ("enviarDocumento", "ter_alfa_2", f"/trabalhadores/{TRB_ALFA_1}/documentos"),
-        ("obterDocumento", "ter_alfa_2", f"/documentos/{DOC_ALFA_1_ASO}"),
-        ("gerarUrlDownload", "ter_alfa_2", f"/documentos/{DOC_ALFA_1_ASO}/url-download"),
+        ("obterContrato", TER_ALFA_1, f"/contratos/{CTR_ALFA_3}"),
+        ("alocarTrabalhador", TER_ALFA_1, f"/contratos/{CTR_ALFA_3}/alocacoes"),
         ("obterTrabalhador", TER_ALFA_1, f"/trabalhadores/{TRB_ALFA_Y1}"),
         ("enviarDocumento", TER_ALFA_1, f"/trabalhadores/{TRB_ALFA_Y1}/documentos"),
+        ("obterDocumento", TER_ALFA_1, f"/documentos/{DOC_ALFA_Y1_ASO}"),
+        ("gerarUrlDownload", TER_ALFA_1, f"/documentos/{DOC_ALFA_Y1_ASO}/url-download"),
         (
             "obterConformidadeContrato",
-            "ter_alfa_2",
-            f"/contratos/{CTR_ALFA_1}/conformidade",
+            TER_ALFA_1,
+            f"/contratos/{CTR_ALFA_3}/conformidade",
         ),
     ],
 )
@@ -736,7 +788,7 @@ def test_eixo4_acesso_cross_terceirizada_retorna_404_anti_enumeracao(
     terc_atacante: str,
     caminho_alvo: str,
 ) -> None:
-    """Terceirizada B acessando recurso de Terceirizada A (mesmo tenant) recebe 404."""
+    """Terceirizada A acessando recurso de Terceirizada B (mesmo tenant) recebe 404."""
     spec = _espec_por_id(op_id)
     _pular_se_mutavel_em_modo_remoto(spec)
     headers = _headers_para_papel("terceirizada", tenant_id=TNT_ALFA, terc_id=terc_atacante)
@@ -749,7 +801,7 @@ def test_eixo4_listagens_isoladas_por_tenant_e_terceirizada(
 ) -> None:
     """Listagens não devem vazar recursos de outro tenant nem de outra terceirizada."""
     headers_beta = _headers_para_papel("admin_contratante", tenant_id=TNT_BETA)
-    headers_terc2 = _headers_para_papel("terceirizada", tenant_id=TNT_ALFA, terc_id="ter_alfa_2")
+    headers_terc1 = _headers_para_papel("terceirizada", tenant_id=TNT_ALFA, terc_id=TER_ALFA_1)
 
     resp_ctrs_beta = cliente_http.get("/contratos", headers=headers_beta)
     assert resp_ctrs_beta.status_code == 200
@@ -763,13 +815,17 @@ def test_eixo4_listagens_isoladas_por_tenant_e_terceirizada(
     assert resp_docs_beta.status_code == 200
     assert all(d["id"] != DOC_ALFA_1_ASO for d in resp_docs_beta.json()["itens"])
 
-    resp_ctrs_terc2 = cliente_http.get("/contratos", headers=headers_terc2)
-    assert resp_ctrs_terc2.status_code == 200
-    assert all(c["terceirizadaId"] == "ter_alfa_2" for c in resp_ctrs_terc2.json()["itens"])
+    resp_ctrs_terc1 = cliente_http.get("/contratos", headers=headers_terc1)
+    assert resp_ctrs_terc1.status_code == 200
+    itens_ctrs_terc1 = resp_ctrs_terc1.json()["itens"]
+    assert all(c["terceirizadaId"] == TER_ALFA_1 for c in itens_ctrs_terc1)
+    assert all(c["id"] != CTR_ALFA_3 for c in itens_ctrs_terc1)
 
-    resp_trbs_terc2 = cliente_http.get("/trabalhadores", headers=headers_terc2)
-    assert resp_trbs_terc2.status_code == 200
-    assert all(t["terceirizadaId"] == "ter_alfa_2" for t in resp_trbs_terc2.json()["itens"])
+    resp_trbs_terc1 = cliente_http.get("/trabalhadores", headers=headers_terc1)
+    assert resp_trbs_terc1.status_code == 200
+    itens_trbs_terc1 = resp_trbs_terc1.json()["itens"]
+    assert all(t["terceirizadaId"] == TER_ALFA_1 for t in itens_trbs_terc1)
+    assert all(t["id"] != TRB_ALFA_Y1 for t in itens_trbs_terc1)
 
 
 def test_modo_remoto_exige_token_real_e_bloqueia_mutacoes(
