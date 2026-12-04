@@ -48,6 +48,11 @@ PRAZO_EXPIRACAO_CONSULTA_MINUTOS = 10
 _HISTORICO_RATE_LIMIT: dict[str, list[float]] = {}
 _BANCO_CONSULTAS: dict[str, dict[str, dict[str, Any]]] = {}
 _BANCO_ACESSOS: dict[str, dict[str, dict[str, Any]]] = {}
+# TODO(#168): follow-up pós-demo — migrar a proteção de concorrência de `registrar_acesso`
+# para `@firestore.transactional` quando `db is not None`. Um `threading.Lock` global só
+# serializa threads no mesmo processo (não sincroniza múltiplas instâncias serverless na
+# Vercel Hobby, ADR 0013) e segura o lock durante I/O de rede ao Firestore. Antes de citar
+# H18.CA4 como garantido em produção, concluir a migração rastreada na issue #168.
 _LOCK_REGISTRO_ACESSO = threading.Lock()
 
 
@@ -312,6 +317,7 @@ def registrar_acesso(
     ],
 ) -> AcessoResponse:
     """Registra a decisão de entrada ou barramento vinculada a uma consulta (H18 / RN-11)."""
+    # TODO(#168): pós-demo — migrar para `@firestore.transactional` quando `db is not None`.
     with _LOCK_REGISTRO_ACESSO:
         db = obter_firestore_client()
         consulta_dados: dict[str, Any] | None = None
