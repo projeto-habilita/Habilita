@@ -15,9 +15,11 @@ test('Login, recarga e links legados das jornadas passam pela aplicação com Fi
     '/login',
     '/login/',
     '/login#j2-title',
+    '/login#j5-title',
     '/#j1-title',
     '/#j2-title',
     '/#j3-title',
+    '/#j5-title',
     '/?contrato=contrato-de-exemplo',
   ]) {
     assert.equal(abrir(caminho), false, caminho)
