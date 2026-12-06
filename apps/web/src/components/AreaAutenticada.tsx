@@ -4,6 +4,7 @@ import { AprovacoesPanel } from './AprovacoesPanel'
 import { ContratosPanel } from './ContratosPanel'
 import type { AreaSessaoProps } from './LoginPanel'
 import { MarcaHabilita } from './MarcaHabilita'
+import { PortariaPanel } from './PortariaPanel'
 import { TrabalhadoresPanel } from './TrabalhadoresPanel'
 
 const JORNADAS = [
@@ -25,6 +26,12 @@ const JORNADAS = [
     titulo: 'Fila de aprovação',
     Painel: AprovacoesPanel,
   },
+  {
+    permissao: 'portaria',
+    id: 'j5-title',
+    titulo: 'Portaria',
+    Painel: PortariaPanel,
+  },
 ] as const
 
 const PERFIS: Record<Papel, string> = {
@@ -41,6 +48,8 @@ function IconeJornada({ jornada }: { jornada: (typeof JORNADAS)[number]['permiss
         <path d="M3 8h18v12H3zM8 8V4h8v4M3 13h18m-11 0v2h4v-2" />
       ) : jornada === 'trabalhadores' ? (
         <path d="M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM21 21v-2a4 4 0 0 0-3-3.9M16 3.2a4 4 0 0 1 0 7.6" />
+      ) : jornada === 'portaria' ? (
+        <path d="M4 21h16M6 21V4h12v17m-5-8h2" />
       ) : (
         <path d="m5 12 4 4L19 6" />
       )}
@@ -189,13 +198,11 @@ export function AreaAutenticada({ sessao, controles, saude }: AreaSessaoProps) {
         )}
         {saude}
         {Painel ? (
-          <Painel sessao={sessao} />
+          <Painel key={sessao.usuario.uid} sessao={sessao} />
         ) : (
           <section className="ui-card">
             <h1>Perfil</h1>
-            <p role="status">
-              Seu perfil não tem acesso às jornadas de contratos, trabalhadores e aprovação.
-            </p>
+            <p role="status">Seu perfil não tem acesso às jornadas disponíveis.</p>
           </section>
         )}
       </main>

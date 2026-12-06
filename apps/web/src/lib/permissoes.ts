@@ -5,24 +5,32 @@ const PERMISSOES_POR_PAPEL = {
     editarContratos: true,
     trabalhadores: true,
     filaAprovacao: true,
+    portaria: true,
+    registrarAcesso: false,
   },
   analista_sst: {
     contratos: true,
     editarContratos: false,
     trabalhadores: true,
     filaAprovacao: true,
+    portaria: true,
+    registrarAcesso: false,
   },
   terceirizada: {
     contratos: true,
     editarContratos: false,
     trabalhadores: true,
     filaAprovacao: false,
+    portaria: false,
+    registrarAcesso: false,
   },
   porteiro: {
     contratos: false,
     editarContratos: false,
     trabalhadores: false,
     filaAprovacao: false,
+    portaria: true,
+    registrarAcesso: true,
   },
 } as const
 

@@ -3,10 +3,10 @@ import { test } from 'node:test'
 import { papelValido, permissoesDaInterface } from '../src/lib/permissoes.ts'
 
 const visibilidadeEsperada = [
-  ['admin_contratante', true, true, true, true],
-  ['analista_sst', true, false, true, true],
-  ['terceirizada', true, false, true, false],
-  ['porteiro', false, false, false, false],
+  ['admin_contratante', true, true, true, true, true, false],
+  ['analista_sst', true, false, true, true, true, false],
+  ['terceirizada', true, false, true, false, false, false],
+  ['porteiro', false, false, false, false, true, true],
 ]
 
 for (const [
@@ -15,6 +15,8 @@ for (const [
   editarContratos,
   trabalhadores,
   filaAprovacao,
+  portaria,
+  registrarAcesso,
 ] of visibilidadeEsperada) {
   test(`FE-12 exibe as jornadas autorizadas para ${papel}`, () => {
     assert.equal(papelValido(papel), true)
@@ -23,6 +25,8 @@ for (const [
       editarContratos,
       trabalhadores,
       filaAprovacao,
+      portaria,
+      registrarAcesso,
     })
   })
 }

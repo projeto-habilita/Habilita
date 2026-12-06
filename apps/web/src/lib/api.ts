@@ -45,7 +45,7 @@ export async function lerJsonApi<T>(
 
 type Opcoes = RequestInit & {
   obterToken?: () => Promise<string>
-  mensagemStatus?: (status: number) => string
+  mensagemStatus?: (status: number, resposta: Response) => string
   escrita?: boolean
 }
 
@@ -108,7 +108,7 @@ export async function requisitarApi<T>(
     signal.throwIfAborted()
     if (!resposta.ok) {
       const timeoutHttp = resposta.status === 408
-      const mensagem = timeoutHttp ? MENSAGEM_TIMEOUT : mensagemStatus(resposta.status)
+      const mensagem = timeoutHttp ? MENSAGEM_TIMEOUT : mensagemStatus(resposta.status, resposta)
       const resultadoIncerto = escrita && (timeoutHttp || resposta.status >= 500)
       throw new ErroApi(mensagem + (resultadoIncerto ? conferirResultado : ''))
     }
