@@ -15,11 +15,21 @@ from contextvars import ContextVar
 from typing import Annotated, Any
 
 from fastapi import Depends, Header
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from habilita.comum.erros import acesso_proibido, nao_autenticado
 from habilita.comum.firestore import obter_firebase_app
 
 logger = logging.getLogger(__name__)
+
+# Só declara o esquema no OpenAPI (botão Authorize do Swagger). A validação continua em
+# `extrair_usuario`; `auto_error=False` preserva o 401 em Problem Details.
+esquema_bearer = HTTPBearer(
+    scheme_name="bearerAuth",
+    bearerFormat="JWT",
+    description="ID token do Firebase Auth.",
+    auto_error=False,
+)
 
 _tenant_id_ctx: ContextVar[list[str | None] | None] = ContextVar("tenant_id_ctx", default=None)
 
@@ -60,7 +70,8 @@ class UsuarioAutenticado:
 
 
 def extrair_usuario(
-    authorization: Annotated[str | None, Header()] = None,
+    authorization: Annotated[str | None, Header(include_in_schema=False)] = None,
+    _esquema: Annotated[HTTPAuthorizationCredentials | None, Depends(esquema_bearer)] = None,
 ) -> UsuarioAutenticado:
     """Extrai e valida a identidade do usuário autenticado a partir do token Bearer."""
     if not authorization or not authorization.startswith("Bearer "):
