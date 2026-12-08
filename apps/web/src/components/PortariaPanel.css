@@ -1,0 +1,52 @@
+.portaria {
+  display: grid;
+  gap: 1rem;
+  max-width: 57rem;
+}
+
+.portaria header h1 {
+  margin: 0;
+}
+
+.portaria header p,
+.portaria > .ui-empty {
+  margin: 0.5rem 0 0;
+}
+
+.portaria__acoes {
+  margin-top: 1rem;
+}
+
+.portaria__status {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: fit-content;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+}
+
+.portaria__status > span {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.portaria__status--liberado {
+  color: #12674b;
+  background: #e5f5eb;
+}
+
+.portaria__status--bloqueado {
+  color: #942830;
+  background: #fcebec;
+}
+
+.portaria__status--desconhecido {
+  color: #3b526c;
+  background: #edf2f8;
+}
