@@ -56,8 +56,7 @@ const perfis = [
   },
   {
     titulo: 'Porteiro',
-    detalhe:
-      'Na jornada de Portaria em revisão, consulta a liberação e registra a decisão de acesso.',
+    detalhe: 'Na jornada de Portaria, consulta a liberação e registra a decisão de acesso.',
     icone: 'portaria',
   },
 ] as const
@@ -77,7 +76,7 @@ const etapas = [
   },
   {
     titulo: 'Apoie a decisão na Portaria',
-    detalhe: 'Na jornada em revisão, consulte a liberação e registre o acesso.',
+    detalhe: 'Na Portaria, consulte a liberação e registre a decisão de acesso.',
   },
 ]
 
@@ -90,7 +89,7 @@ const perguntas = [
   {
     titulo: 'Quem pode utilizar o sistema?',
     resposta:
-      'Equipes da contratante, empresas terceirizadas e profissionais de SST com uma conta autorizada. O perfil de porteiro está previsto para a jornada de Portaria, em revisão.',
+      'Equipes da contratante, empresas terceirizadas, profissionais de SST e porteiros com conta autorizada podem utilizar as jornadas correspondentes às permissões de seus perfis.',
   },
   {
     titulo: 'Como funcionam os perfis?',
@@ -110,7 +109,7 @@ const perguntas = [
   {
     titulo: 'Como funciona a consulta na Portaria?',
     resposta:
-      'Na jornada em revisão, a Portaria consulta o CPF e recebe uma indicação de liberação, bloqueio ou ausência de cadastro. A resposta é resumida e não apresenta o conteúdo dos documentos. A prévia desta página usa somente cenários fictícios.',
+      'Na Portaria, o usuário autorizado consulta o CPF e recebe uma indicação de liberação, bloqueio ou ausência de cadastro. A resposta é resumida e não apresenta o conteúdo dos documentos. A demonstração desta página utiliza somente cenários fictícios.',
   },
   {
     titulo: 'O sistema funciona em celulares?',
