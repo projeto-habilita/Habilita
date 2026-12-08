@@ -77,7 +77,7 @@ try {
   }
 
   await desktop.getByRole('button', { name: 'Portaria' }).click()
-  await painel.getByText('Prévia da jornada de Portaria em revisão').waitFor()
+  await painel.getByText('Demonstração ilustrativa da consulta na Portaria').waitFor()
   assert.equal(await painel.locator('input').count(), 0)
   for (const [value, label] of [
     ['LIBERADO', 'Liberado'],

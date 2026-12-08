@@ -172,7 +172,7 @@ function DemonstracaoPortaria() {
         </span>
         <div>
           <h3>Consulta ilustrativa</h3>
-          <p>Prévia da jornada de Portaria em revisão</p>
+          <p>Demonstração ilustrativa da consulta na Portaria</p>
         </div>
       </header>
       <form
