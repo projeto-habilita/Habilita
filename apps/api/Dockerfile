@@ -20,9 +20,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=8000 \
     PATH="/opt/venv/bin:$PATH"
 
-# Aplica patches de segurança (libzstd1 e zlib1g) e cria usuário comum (UID/GID 1000).
+# Aplica patches de segurança (libzstd1, zlib1g e OpenSSL) e cria usuário comum (UID/GID 1000).
 RUN apt-get update \
-    && apt-get install --only-upgrade -y --no-install-recommends libzstd1 zlib1g \
+    && apt-get install --only-upgrade -y --no-install-recommends \
+        libzstd1 zlib1g libssl3t64 openssl openssl-provider-legacy \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 app \
     && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin app
